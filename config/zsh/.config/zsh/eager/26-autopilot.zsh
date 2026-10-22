@@ -11,11 +11,13 @@
 #   autopilot jira [start]           Jira watcher for tickets assigned to me (repos of GITHUB_ORG)
 #   autopilot jira spawn <KEY> [repo]  start agents for a ticket now; routes with Jev without repo
 #   autopilot jira stop|status
+#   autopilot poll        make every running watcher check now (herdr prefix+shift+a)
 
 autopilot() {
   local scripts=~/.claude/skills/issue-autopilot/scripts
   local config pane tab
   [[ "${1:-}" == jira ]] && { shift; _autopilot_jira "$@"; return; }
+  [[ "${1:-}" == poll ]] && { "$scripts/autopilot-poll"; return; }
 
   [[ "${1:-start}" == status ]] || _autopilot_herdr || return 1
   case "${1:-start}" in
@@ -51,7 +53,7 @@ autopilot() {
       git -C "$(_autopilot_root)" worktree list | grep '/\.worktrees/issue-' | sed 's/^/  /'
       ;;
     *)
-      print -u2 "usage: autopilot [start|spawn <n>|stop|status]"
+      print -u2 "usage: autopilot [start|spawn <n>|stop|status|poll|jira ...]"
       return 1
       ;;
   esac

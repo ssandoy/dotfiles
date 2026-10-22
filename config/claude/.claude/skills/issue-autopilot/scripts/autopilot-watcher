@@ -22,9 +22,9 @@ command -v caffeinate >/dev/null && caffeinate -i -w $$ &
 
 if [[ "$SOURCE" == jira ]]; then
     echo "issue-autopilot watching Jira every ${JIRA_INTERVAL}s: $JQL"
-    # USR1 (prefix+shift+j, herdr-jira poll) ends the nap so the next poll runs now.
+    # USR1 (prefix+shift+j or autopilot-poll) ends the nap so the next poll runs now.
     nap=""
-    trap 'kill "$nap" 2>/dev/null' USR1
+    trap 'kill -PIPE "$nap" 2>/dev/null' USR1 # PIPE: no "Terminated" job notice
     while true; do
         out=$("$scripts_dir/jira-tick" "$1" 2>&1)
         [[ -n "$out" ]] && { echo "[$(date +%H:%M)] $out"; notify "$out"; }
@@ -37,9 +37,13 @@ fi
 
 last_issue=0
 echo "issue-autopilot watching $REPO (issues every ${ISSUE_INTERVAL}s, feedback every ${FEEDBACK_INTERVAL}s)"
+# USR1 (autopilot-poll, prefix+shift+a) ends the nap and forces an issue check.
+nap="" poll=0
+trap 'poll=1; kill -PIPE "$nap" 2>/dev/null' USR1 # PIPE: no "Terminated" job notice
 while true; do
     now=$(date +%s)
-    if ((now - last_issue >= ISSUE_INTERVAL)); then
+    if ((poll || now - last_issue >= ISSUE_INTERVAL)); then
+        poll=0
         out=$("$scripts_dir/autopilot-tick" "$1" 2>&1)
         [[ -n "$out" ]] && { echo "[$(date +%H:%M)] $out"; notify "$out"; }
         last_issue=$now
@@ -49,5 +53,9 @@ while true; do
     out=$("$scripts_dir/autopilot-cleanup" "$1" 2>&1)
     [[ -n "$out" ]] && { echo "[$(date +%H:%M)] $out"; notify "$out"; }
     badge "$(compgen -G "$ROOT/.worktrees/issue-*" | wc -l | tr -d ' ') issue agents"
-    sleep "$FEEDBACK_INTERVAL"
+    ((poll)) && continue # poked while busy: go again without napping
+    sleep "$FEEDBACK_INTERVAL" &
+    nap=$!
+    wait "$nap" || true
+    nap=""
 done

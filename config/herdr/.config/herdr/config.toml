@@ -124,6 +124,13 @@ key = "prefix+shift+j"
 type = "pane"
 command = "$HOME/.config/herdr/herdr-jira poll"
 
+# Makes every running issue-autopilot watcher (GitHub repos and Jira) check
+# issues, PR feedback and merged-PR cleanup now instead of at its interval.
+[[keys.command]]
+key = "prefix+shift+a"
+type = "pane"
+command = "$HOME/.claude/skills/issue-autopilot/scripts/autopilot-poll"
+
 # gh-dash has no local/incremental filter over already-fetched PRs (its `/`
 # always re-queries GitHub). ghprs fetches once and hands rows to fzf for
 # real type-ahead filtering, so it's kept as gh-dash's search companion.

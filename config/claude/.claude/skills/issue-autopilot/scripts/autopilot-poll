@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Usage: autopilot-poll [config]
+# Wakes running watchers (all of them, or the one for <config>) so they check
+# issues, PR feedback and cleanup (or Jira) now instead of at the end of their
+# interval. Sends USR1 to each watcher's main process only: its subshells
+# share the command line but don't trap USR1, so signalling them would kill
+# them. Notifies how many watchers were woken.
+set -uo pipefail
+
+config=${1:+$(realpath "$1")}
+notify() { herdr notification show "issue-autopilot" --body "$1" >/dev/null 2>&1 || true; }
+
+pids=$(ps -eo pid=,ppid=,args= | awk -v c="$config" '
+    $4 ~ /autopilot-watcher$/ && (c == "" || $5 == c) { cmd[$1] = $4 " " $5; parent[$1] = $2 }
+    END { for (p in cmd) if (cmd[parent[p]] != cmd[p]) print p }')
+
+if [[ -z "$pids" ]]; then
+    msg="no autopilot watcher running${config:+ for $(basename "$config" .env)}"
+    echo "$msg" >&2
+    notify "$msg"
+    exit 1
+fi
+
+# shellcheck disable=SC2086
+kill -USR1 $pids
+n=$(wc -w <<<"$pids" | tr -d ' ')
+echo "polling $n watcher(s) now"
+notify "polling $n watcher(s) now"

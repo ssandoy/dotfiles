@@ -47,6 +47,7 @@ Must be run from inside herdr (`HERDR_ENV=1`).
 
 ## Operations
 
+- Check now instead of waiting for the interval: `scripts/autopilot-poll [config]` (all running watchers without a config; `autopilot poll` in zsh, `prefix+shift+a` in herdr). Sends USR1 to each watcher's main process; the watcher then checks issues, PR feedback and cleanup (or Jira) straight away.
 - Start an issue now: `scripts/autopilot-spawn <config> <n>`
 - Skip an issue: append its number to `seen-issues`. Re-enable: remove it.
 - Stop: close the `Autopilot` tab in the workspace it was started from. Restart: `scripts/autopilot-start <config>`.
