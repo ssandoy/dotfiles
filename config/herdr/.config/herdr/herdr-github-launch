@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs gh-dash for the "github" workspace pane, alongside a background poller
+# Runs gh-dash for the "GitHub" workspace pane, alongside a background poller
 # that reports a live "N to review" badge via herdr's agent-status API — the
 # same mechanism herdr uses to show coding-agent working/blocked state in its
 # sidebar, reused here so the review count is visible without opening the tab.

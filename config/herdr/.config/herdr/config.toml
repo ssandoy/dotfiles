@@ -104,7 +104,7 @@ description = "open short popup terminal"
 width = "90%"
 height = "30%"
 
-# Jumps to the dedicated "github" workspace running gh-dash (tabbed overview
+# Jumps to the dedicated "GitHub" workspace running gh-dash (tabbed overview
 # + one-key actions across repos).
 [[keys.command]]
 key = "prefix+alt+g"

@@ -4,7 +4,7 @@
 # copies drifting apart, and both read/write the same "seen" PR list used to
 # decide what counts as unread.
 #
-# "Unread" means: not present in $seen_file. Opening the github workspace is
+# "Unread" means: not present in $seen_file. Opening the GitHub workspace is
 # what marks the currently pending PRs as read (see mark_seen calls in
 # herdr-github) — same idea as opening an inbox.
 
