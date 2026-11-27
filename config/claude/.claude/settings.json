@@ -7,6 +7,7 @@
       "Bash(git push:*)"
     ]
   },
+  "model": "opus",
   "hooks": {
     "Notification": [
       {
@@ -51,7 +52,8 @@
     "grafana-plugin@fyk-plugin-marketplace": true,
     "nrs8-accounting-plugin@fyk-plugin-marketplace": true,
     "notion-plugin@fyk-plugin-marketplace": true,
-    "typesafe@typesafe-ai": true
+    "typesafe@typesafe-ai": true,
+    "prismantis@prismantis": true
   },
   "extraKnownMarketplaces": {
     "fyk-plugin-marketplace": {
@@ -64,6 +66,12 @@
       "source": {
         "source": "github",
         "repo": "typesafe-ai/skills"
+      }
+    },
+    "prismantis": {
+      "source": {
+        "source": "github",
+        "repo": "NahumLitvin/prismantis"
       }
     }
   },
