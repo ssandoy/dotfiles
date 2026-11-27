@@ -1,6 +1,18 @@
 alias ghpr='gh pr view'
 alias ghprms='gh pr merge --squash'
-alias ghprm='gh pr merge -s -d --auto'
+
+ghprm() {
+  local git_dir common_dir
+  git_dir="$(git rev-parse --git-dir 2>/dev/null)" || git_dir=""
+  common_dir="$(git rev-parse --git-common-dir 2>/dev/null)" || common_dir=""
+
+  if [[ -n "$git_dir" && -n "$common_dir" && "$git_dir" != "$common_dir" ]]; then
+    print -u2 "ghprm: linked worktree detected; merging without deleting its local or remote branch"
+    gh pr merge --squash --auto "$@"
+  else
+    gh pr merge --squash --delete-branch --auto "$@"
+  fi
+}
 
 # GitHub CLI's Linux browser discovery does not cross into Windows reliably.
 # wsl-browser hands the URL to the Windows default browser.
