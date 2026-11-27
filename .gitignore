@@ -3,11 +3,13 @@
 *:Zone.Identifier
 /config/acli/.config/acli/*.yaml
 /config/codex/.codex/*
+!/config/codex/.codex/AGENTS.md
 !/config/codex/.codex/config.toml
 !/config/codex/.codex/skills/
 /config/codex/.codex/skills/*
 !/config/codex/.codex/skills/claude
 /config/claude/.claude/*
+!/config/claude/.claude/CLAUDE.md
 !/config/claude/.claude/settings.json
 !/config/claude/.claude/skills/
 

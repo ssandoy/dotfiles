@@ -80,6 +80,7 @@ packages=(
   brew
   lefthook
   claude
+  agents
   direnv
   acli
   typesafe
