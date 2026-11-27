@@ -165,8 +165,9 @@ Use `--profile NAME` or `--settings PATH` if discovery needs an override.
 
 Jira functions use configured REST credentials first and fall back to ACLI.
 `jira-use`/`jira-pickup` select a ticket via `fzf` and persist it as the
-current ticket in `~/.local/state/jira/context.json`, taking precedence over a
-branch-derived key; `jira-clear` resets that. See
+current ticket of the current git worktree (in its git dir, so each worktree
+has its own), taking precedence over a branch-derived key; `jira-clear` resets
+that. Outside a git repo there is no current ticket. See
 `config/zsh/.config/zsh/eager/25-jira-workflow.zsh` for the full command list.
 
 Provisioning installs ACLI but does not create credentials. Authenticate with:

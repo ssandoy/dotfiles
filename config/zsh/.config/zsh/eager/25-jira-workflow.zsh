@@ -1,7 +1,7 @@
 # Jira helpers for shell- and branch-based work.
 
 jira-key() {
-  local branch key
+  local branch worktree key
 
   _jira_load_context || return 1
   if [[ -n "${JIRA_CURRENT_TICKET:-}" ]]; then
@@ -9,11 +9,15 @@ jira-key() {
     return
   fi
 
-  branch="$(git branch --show-current 2>/dev/null)" || return 1
-  key="$(printf '%s\n' "$branch" | grep -Eo '[A-Z][A-Z0-9]+-[0-9]+' | head -n 1)"
+  # Fall back to a key in the branch name, then in the worktree's directory
+  # name (herdr-worktree names it after the branch it was created for, so it
+  # keeps the key even after switching branches there).
+  branch="$(git branch --show-current 2>/dev/null)"
+  worktree="$(git rev-parse --show-toplevel 2>/dev/null)"
+  key="$(printf '%s\n' "$branch" "${worktree:t}" | grep -Eo '[A-Z][A-Z0-9]+-[0-9]+' | head -n 1)"
 
   if [[ -z "$key" ]]; then
-    print -u2 "jira-key: no current Jira ticket; run 'jira-use' or use a ticket branch"
+    print -u2 "jira-key: no current Jira ticket; run 'jira-use' or use a ticket branch or worktree"
     return 1
   fi
 
@@ -42,68 +46,36 @@ _jira_jq_cmd() {
   [[ -n "$jq_cmd" ]] && print -r -- "$jq_cmd"
 }
 
+# The selected ticket lives in the worktree's own git dir, so each worktree
+# keeps its own selection and it disappears with `git worktree remove`.
 _jira_context_file() {
-  print -r -- "${XDG_STATE_HOME:-$HOME/.local/state}/jira/context.json"
+  local git_dir
+  git_dir="$(git rev-parse --absolute-git-dir 2>/dev/null)" || return 1
+  print -r -- "$git_dir/jira-current"
 }
 
 _jira_save_context() {
-  local key="${1:?Usage: _jira_save_context <ISSUE-KEY> <items-json>}"
-  local items="${2:?Usage: _jira_save_context <ISSUE-KEY> <items-json>}"
-  local jq_cmd context_file context_dir temp_file
+  local key="${1:?Usage: _jira_save_context <ISSUE-KEY>}"
+  local context_file
 
-  jq_cmd="$(_jira_jq_cmd)" || return 1
-  context_file="$(_jira_context_file)"
-  context_dir="${context_file:h}"
-  temp_file="$context_file.tmp.$$"
-
-  mkdir -p -m 700 "$context_dir" || return 1
-  chmod 700 "$context_dir" || return 1
-  (
-    umask 077
-    print -r -- "$items" |
-      "$jq_cmd" -e --arg current "$key" '
-        {
-          current: $current,
-          updated_at: (now | todateiso8601),
-          available: map({
-            key,
-            status: (.fields.status.name // ""),
-            summary: (.fields.summary // "")
-          })
-        }
-      ' >"$temp_file"
-  ) || {
-    rm -f "$temp_file"
-    print -u2 "jira-use: could not write Jira context"
+  context_file="$(_jira_context_file)" || {
+    print -u2 "jira-use: not inside a git worktree"
     return 1
   }
-
-  mv "$temp_file" "$context_file" || {
-    rm -f "$temp_file"
-    return 1
-  }
+  print -r -- "$key" >|"$context_file"
 }
 
 _jira_load_context() {
-  local jq_cmd context_file key key_pattern='^[A-Z][A-Z0-9]*-[0-9]+$'
-  context_file="$(_jira_context_file)"
-  [[ -r "$context_file" ]] || return
+  local context_file key key_pattern='^[A-Z][A-Z0-9]*-[0-9]+$'
 
-  jq_cmd="$(_jira_jq_cmd)"
-  if [[ -z "$jq_cmd" ]]; then
-    print -u2 "jira: jq is required to load $context_file"
-    return 1
-  fi
+  # Always reset first: the variable is exported, so it would otherwise leak
+  # across `cd` into another worktree and into child shells.
+  unset JIRA_CURRENT_TICKET
+  context_file="$(_jira_context_file)" || return 0
+  [[ -r "$context_file" ]] || return 0
 
-  "$jq_cmd" -e . "$context_file" >/dev/null 2>&1 || {
-    print -u2 "jira: invalid context file: $context_file"
-    return 1
-  }
-  key="$("$jq_cmd" -r '.current // empty' "$context_file")" || return 1
-  if [[ -z "$key" ]]; then
-    unset JIRA_CURRENT_TICKET
-    return
-  fi
+  key="$(<"$context_file")"
+  [[ -z "$key" ]] && return
   if [[ ! "$key" =~ $key_pattern ]]; then
     print -u2 "jira: invalid current ticket in $context_file"
     return 1
@@ -113,24 +85,9 @@ _jira_load_context() {
 }
 
 _jira_clear_context() {
-  local jq_cmd context_file temp_file
-  context_file="$(_jira_context_file)"
-  [[ -e "$context_file" ]] || return
-
-  jq_cmd="$(_jira_jq_cmd)" || return 1
-  temp_file="$context_file.tmp.$$"
-  (
-    umask 077
-    "$jq_cmd" -e '.current = null' "$context_file" >"$temp_file"
-  ) || {
-    rm -f "$temp_file"
-    print -u2 "jira-clear: could not update Jira context"
-    return 1
-  }
-  mv "$temp_file" "$context_file" || {
-    rm -f "$temp_file"
-    return 1
-  }
+  local context_file
+  context_file="$(_jira_context_file)" || return 0
+  rm -f "$context_file"
 }
 
 _jira_curl_cmd() {
@@ -365,8 +322,8 @@ _jira_next_status() {
     "Triage") print -r -- "Backlog" ;;
     "Backlog") print -r -- "In Progress" ;;
     "In Progress") print -r -- "In SIT" ;;
-    "In SIT") print -r -- "Peer Review" ;;
-    "Peer Review") print -r -- "In Test" ;;
+    "In SIT") print -r -- "Ready for Testing" ;;
+    "Ready for Testing") print -r -- "In Test" ;;
     "In Test") print -r -- "Ready for PROD" ;;
     "Ready for PROD") print -r -- "Done" ;;
     "Done") return 1 ;;
@@ -382,11 +339,19 @@ _jira_canonical_status() {
     [Tt]o\ [Dd]o) print -r -- "Backlog" ;;
     [Ii]n\ [Pp]rogress) print -r -- "In Progress" ;;
     [Ii]n\ SIT|[Ii]n\ Sit|[Ii]n\ sit) print -r -- "In SIT" ;;
-    [Pp]eer\ [Rr]eview) print -r -- "Peer Review" ;;
-    [Ii]n\ [Tt]est) print -r -- "In Test" ;;
+    [Rr]eady\ for\ [Tt]esting|[Pp]eer\ [Rr]eview|[Tt]o\ UAT) print -r -- "Ready for Testing" ;;
+    [Ii]n\ [Tt]est|IN\ TEST) print -r -- "In Test" ;;
     [Rr]eady\ for\ PROD|[Rr]eady\ for\ Prod|[Rr]eady\ for\ prod) print -r -- "Ready for PROD" ;;
     [Dd]one) print -r -- "Done" ;;
     [Pp]aused) print -r -- "Paused" ;;
+    *) return 1 ;;
+  esac
+}
+
+# Workflow transition name, where it differs from the target status name.
+_jira_transition_name() {
+  case "$1" in
+    "Ready for Testing") print -r -- "To UAT" ;;
     *) return 1 ;;
   esac
 }
@@ -397,7 +362,7 @@ _jira_status_index() {
     "Backlog") print -r -- 2 ;;
     "In Progress") print -r -- 3 ;;
     "In SIT") print -r -- 4 ;;
-    "Peer Review") print -r -- 5 ;;
+    "Ready for Testing") print -r -- 5 ;;
     "In Test") print -r -- 6 ;;
     "Ready for PROD") print -r -- 7 ;;
     "Done") print -r -- 8 ;;
@@ -411,7 +376,7 @@ _jira_status_at() {
     2) print -r -- "Backlog" ;;
     3) print -r -- "In Progress" ;;
     4) print -r -- "In SIT" ;;
-    5) print -r -- "Peer Review" ;;
+    5) print -r -- "Ready for Testing" ;;
     6) print -r -- "In Test" ;;
     7) print -r -- "Ready for PROD" ;;
     8) print -r -- "Done" ;;
@@ -621,24 +586,28 @@ jira-use() {
     return 1
   fi
 
-  jq_cmd="$(_jira_jq_cmd)"
-  if [[ -z "$jq_cmd" ]]; then
-    print -u2 "jira-use: jq is required"
+  _jira_context_file >/dev/null || {
+    print -u2 "jira-use: not inside a git worktree"
     return 1
-  fi
-
-  jql='assignee = currentUser() AND resolution IS EMPTY ORDER BY updated DESC'
-  items="$(_jira_acli jira workitem search \
-    --jql "$jql" \
-    --limit 50 \
-    --fields key,status,summary \
-    --json)" || return
+  }
 
   if [[ -z "$key" ]]; then
+    jq_cmd="$(_jira_jq_cmd)"
+    if [[ -z "$jq_cmd" ]]; then
+      print -u2 "jira-use: jq is required"
+      return 1
+    fi
     if ! command -v fzf >/dev/null 2>&1; then
       print -u2 "jira-use: fzf is required to select a ticket"
       return 1
     fi
+
+    jql='assignee = currentUser() AND resolution IS EMPTY ORDER BY updated DESC'
+    items="$(_jira_acli jira workitem search \
+      --jql "$jql" \
+      --limit 50 \
+      --fields key,status,summary \
+      --json)" || return
 
     local selection
     selection="$(print -r -- "$items" |
@@ -672,7 +641,7 @@ jira-use() {
     return 1
   fi
 
-  _jira_save_context "$key" "$items" || return
+  _jira_save_context "$key" || return
   typeset -gx JIRA_CURRENT_TICKET="$key"
   print -r -- "Current Jira ticket: $JIRA_CURRENT_TICKET"
 }
@@ -803,8 +772,10 @@ _jira_prompt_current_ticket() {
     PROMPT="%F{209}[$JIRA_CURRENT_TICKET]%f $PROMPT"
 }
 
+autoload -Uz add-zsh-hook
+# Re-read the selection per worktree when moving between them.
+add-zsh-hook chpwd _jira_load_context
 if (( $+functions[_omp_precmd] )); then
-  autoload -Uz add-zsh-hook
   add-zsh-hook precmd _jira_prompt_current_ticket
 fi
 
@@ -814,20 +785,27 @@ jira-current() {
   _jira_acli jira workitem view "$key"
 }
 
+_jira_browse_url() {
+  local key="${1:?Usage: _jira_browse_url <ISSUE-KEY>}"
+  local base_url="${ATLASSIAN_BASE_URL:-}"
+
+  [[ -z "$base_url" && -n "${ATLASSIAN_SITE:-}" ]] &&
+    base_url="https://$ATLASSIAN_SITE"
+  [[ -n "$base_url" ]] || return 1
+  print -r -- "${base_url%/}/browse/$key"
+}
+
 jira-open() {
   local key="${1:-}"
   [[ -z "$key" ]] && key="$(jira-key)"
   [[ -n "$key" ]] && key="$(_jira_issue_key "$key")"
 
-  local base_url="${ATLASSIAN_BASE_URL:-}"
-  [[ -z "$base_url" && -n "${ATLASSIAN_SITE:-}" ]] &&
-    base_url="https://$ATLASSIAN_SITE"
-  if [[ -z "$base_url" ]]; then
+  local url
+  url="$(_jira_browse_url "$key")" || {
     _jira_acli jira workitem view "$key" --web
     return
-  fi
+  }
 
-  local url="${base_url%/}/browse/$key"
   if command -v wsl-browser >/dev/null 2>&1; then
     wsl-browser "$url"
   elif command -v open >/dev/null 2>&1; then
@@ -838,6 +816,34 @@ jira-open() {
     print -u2 "jira-open: no browser launcher found"
     print -r -- "$url"
     return 1
+  fi
+}
+
+# Print the ticket's browse URL and copy it to the clipboard when available.
+jira-copy() {
+  local key="${1:-}"
+  [[ -z "$key" ]] && key="$(jira-key)"
+  [[ -n "$key" ]] || return 1
+  key="$(_jira_issue_key "$key")"
+
+  local url
+  url="$(_jira_browse_url "$key")" || {
+    print -u2 "jira-copy: set ATLASSIAN_BASE_URL or ATLASSIAN_SITE"
+    return 1
+  }
+
+  print -r -- "$url"
+
+  if command -v pbcopy >/dev/null 2>&1; then
+    printf %s "$url" | pbcopy
+  elif command -v clip.exe >/dev/null 2>&1; then
+    printf %s "$url" | clip.exe
+  elif command -v wl-copy >/dev/null 2>&1; then
+    printf %s "$url" | wl-copy
+  elif command -v xclip >/dev/null 2>&1; then
+    printf %s "$url" | xclip -selection clipboard
+  elif command -v xsel >/dev/null 2>&1; then
+    printf %s "$url" | xsel --clipboard --input
   fi
 }
 
@@ -960,7 +966,7 @@ jira-transition() {
     return 1
   fi
 
-  local path_output statuses path_status path_result rest_result acli_output acli_result
+  local path_output statuses path_status path_result rest_result acli_output acli_result transition_name
   path_output="$(_jira_transition_path "$key" "$target_status")"
   path_result=$?
   [[ $path_result -eq 2 ]] && {
@@ -985,6 +991,13 @@ jira-transition() {
 
     acli_output="$(_jira_acli jira workitem transition --key "$key" --status "$path_status" ${yes_flag:+"$yes_flag"} 2>&1)"
     acli_result=$?
+    # Some transitions are named differently from the status they lead to;
+    # retry under the transition's own name when the status name finds nothing.
+    if [[ "$acli_output" == *"No allowed transitions found"* ]] &&
+      transition_name="$(_jira_transition_name "$path_status")"; then
+      acli_output="$(_jira_acli jira workitem transition --key "$key" --status "$transition_name" ${yes_flag:+"$yes_flag"} 2>&1)"
+      acli_result=$?
+    fi
     [[ -n "$acli_output" ]] && print -r -- "$acli_output"
     [[ $acli_result -ne 0 || "$acli_output" == *"Failure:"* ]] && return 1
     [[ -z "$acli_output" ]] && print -r -- "$key -> $path_status"
@@ -998,7 +1011,7 @@ jira-statuses() {
     "Backlog" \
     "In Progress" \
     "In SIT" \
-    "Peer Review" \
+    "Ready for Testing" \
     "In Test" \
     "Ready for PROD" \
     "Done" \
@@ -1030,7 +1043,7 @@ jira-sit() {
 }
 
 jira-uat() {
-  jira-transition "$@" "Peer Review"
+  jira-transition "$@" "Ready for Testing"
 }
 
 jira-test() {

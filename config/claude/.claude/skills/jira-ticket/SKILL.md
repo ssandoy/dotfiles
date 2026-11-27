@@ -79,7 +79,7 @@ Before implementation, debugging, or planning:
 - Use the local helper so authentication remains in the user's existing Atlassian configuration.
 - Never expose Atlassian credentials or environment-variable values.
 - Starting implementation, debugging, or planning explicitly authorizes assigning the ticket to the current user and moving it to In Progress through the `start` action. Do not perform other Jira mutations unless the user explicitly requests them.
-- `jira-use` only updates the local current-ticket context; it does not authorize any Jira-side mutation.
+- `jira-use` only updates the local current-ticket context of the current git worktree; it does not authorize any Jira-side mutation.
 - Branch preparation must not call `jira-start`; assignment and transition belong to the separate `start` action.
 - If the URL or key is invalid, report the validation error rather than guessing.
 - If Jira access fails, report the command error and do not invent ticket contents.
