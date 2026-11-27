@@ -209,9 +209,15 @@ if [[ "$handoff_agent" == true && -n "$agent_kind" ]]; then
                 exit 1
             }
     else
+        # A handed-off Copilot carries on unattended in autopilot mode.
+        agent_args=()
+        if [[ "$agent_kind" == copilot ]]; then
+            agent_args=(-- --autopilot)
+        fi
         herdr agent start "$agent_name" \
             --kind "$agent_kind" \
-            --pane "$agents_pane_id" || {
+            --pane "$agents_pane_id" \
+            "${agent_args[@]}" || {
                 handoff_failed 'could not start'
                 exit 1
             }
