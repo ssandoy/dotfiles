@@ -18,7 +18,7 @@ source "$HOME/.config/herdr/herdr-github-common"
 
 poll() {
     # ids we've already fired a notification for this run — keeps a PR that
-    # stays unread from re-notifying every 60s until it's marked seen (see
+    # stays unread from re-notifying every 120s until it's marked seen (see
     # herdr-github, which marks-seen on focus).
     local notified_ids=""
     while true; do
@@ -28,7 +28,7 @@ poll() {
             # this cycle rather than let `jq` choke on empty input, which
             # under `set -e` would silently kill this whole background loop
             # on the very first failure instead of just this one poll.
-            sleep 60
+            sleep 120
             continue
         fi
         count=$(jq -r '.issueCount' <<<"$json")
@@ -89,7 +89,7 @@ poll() {
             fi
             notified_ids=$(printf '%s\n%s\n' "$notified_ids" "$new_unread" | grep -v '^$' | sort -u)
         fi
-        sleep 60
+        sleep 120
     done
 }
 
