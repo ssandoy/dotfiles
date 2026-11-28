@@ -154,7 +154,11 @@ else
     if [[ "$fzf_status" -gt 1 ]]; then
         exit "$fzf_status"
     fi
-    mapfile -t picker_lines <<<"$result"
+    # No mapfile: macOS ships bash 3.2, which `env bash` may resolve to.
+    picker_lines=()
+    while IFS= read -r line; do
+        picker_lines+=("$line")
+    done <<<"$result"
     if [[ "${picker_lines[1]:-}" == ctrl-n ]]; then
         agent_mode=fresh
     fi
