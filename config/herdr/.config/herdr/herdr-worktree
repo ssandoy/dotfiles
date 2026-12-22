@@ -188,7 +188,7 @@ create_tab() {
 
 if [[ "$already_open" != true ]]; then
     diff_pane_id=$(create_tab "Diff")
-    herdr pane run "$diff_pane_id" hunk diff --theme catppuccin-mocha --watch
+    herdr pane run "$diff_pane_id" hunk diff --theme catppuccin-mocha --sidebar --mode unified --watch
     create_tab "Run" >/dev/null
 fi
 
@@ -199,6 +199,15 @@ if [[ "$handoff_agent" == true && -n "$agent_kind" ]]; then
             --body "$agent_kind $1 in $branch; the worktree workspace is still open" \
             >/dev/null 2>&1 || true
     }
+
+    continuation=""
+    if [[ "$agent_mode" == continue ]]; then
+        continuation="Continue this task in the new worktree. The handoff is complete; use this directory for all further work."
+        if [[ -n "$handoff_context" ]]; then
+            continuation+=$'\n\nHandoff context:\n'
+            continuation+="$handoff_context"
+        fi
+    fi
 
     if [[ "$agent_mode" == continue && "$agent_kind" == codex && -n "$agent_session_id" ]]; then
         herdr agent start "$agent_name" \
@@ -213,6 +222,16 @@ if [[ "$handoff_agent" == true && -n "$agent_kind" ]]; then
         agent_args=()
         if [[ "$agent_kind" == copilot ]]; then
             agent_args=(-- --autopilot)
+            # Copilot gets the handoff as its initial prompt (-i), not as
+            # typed text: text typed while an approval prompt is open locks
+            # its Yes option until an arrow key is pressed. herdr cannot pass
+            # control characters, so flatten the text to one line.
+            if [[ -n "$continuation" ]]; then
+                continuation=${continuation//$'\r'/}
+                continuation=${continuation//$'\t'/ }
+                agent_args+=(-i "${continuation//$'\n'/ }")
+                continuation=""
+            fi
         fi
         herdr agent start "$agent_name" \
             --kind "$agent_kind" \
@@ -223,22 +242,10 @@ if [[ "$handoff_agent" == true && -n "$agent_kind" ]]; then
             }
     fi
 
-    if [[ "$agent_mode" == continue ]]; then
-        continuation="Continue this task in the new worktree. The handoff is complete; use this directory for all further work."
-        if [[ -n "$handoff_context" ]]; then
-            continuation+=$'\n\nHandoff context:\n'
-            continuation+="$handoff_context"
-        fi
+    if [[ -n "$continuation" ]]; then
         herdr agent prompt "$agent_name" "$continuation" || {
             handoff_failed 'could not receive the handoff prompt'
             exit 1
         }
     fi
-fi
-
-# hunk's file sidebar defaults closed with no flag to change that, so
-# toggle it on with its own "s" keybinding once it's had a moment to render.
-if [[ "$already_open" != true ]]; then
-    sleep 0.5
-    herdr pane send-keys "$diff_pane_id" s
 fi
