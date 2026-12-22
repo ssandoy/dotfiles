@@ -33,6 +33,8 @@ Optional body:
 
 Keep the subject line under 72 characters when practical. Use imperative mood and lowercase Conventional Commit types.
 
+Use single quotes (`'text'`) for quoted words in the commit message, not double quotes. When the message contains single quotes, wrap it in double quotes in the shell command.
+
 ## Clipboard Copy
 
 After choosing the primary recommendation, pipe the final selected message to `scripts/copy_commit_message.sh`:
