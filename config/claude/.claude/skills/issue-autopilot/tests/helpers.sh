@@ -4,6 +4,9 @@
 # appended to $STUB_LOG as "<name> <args>".
 set -euo pipefail
 skill_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# autopilot-worktree runs herdr-worktree; test the copy in this repository.
+HERDR_WORKTREE=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../../../herdr/.config/herdr" && pwd)/herdr-worktree
+export HERDR_WORKTREE
 SANDBOX=$(mktemp -d)
 trap 'rm -rf "$SANDBOX"' EXIT
 export SANDBOX

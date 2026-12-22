@@ -12,6 +12,7 @@ path="$root/.worktrees/ABC-1-x"
 assert_eq "$out" "w1 p1 $path"
 assert_eq "$(cat "$path/.issue-prompt.md")" "Do the work."
 assert_contains "$(cat "$STUB_LOG")" "herdr pane run p1 claude --permission-mode acceptEdits"
+assert_contains "$(cat "$STUB_LOG")" "herdr pane run p2 hunk diff --theme catppuccin-mocha --sidebar --mode unified --watch"
 
 # A second spawn into the same worktree path must refuse, not reuse it.
 if err=$("$skill_dir/scripts/autopilot-worktree" "$root" main ABC-1-x "ABC-1 X" "$SANDBOX/prompt.md" 2>&1); then

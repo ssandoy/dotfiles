@@ -12,14 +12,52 @@
 # at the keyboard. --handoff-agent starts the same agent kind in the new
 # workspace; Codex retains its native conversation while other agents receive
 # the supplied handoff context.
+#
+# --prompt-file starts a new agent on a task instead (the issue autopilot and
+# the jira-herdr-worktree skill): it needs a branch, refuses an existing
+# worktree, copies the prompt to .issue-prompt.md (git-excluded), starts
+# --agent claude (default) or copilot with it, and prints
+# "<workspace-id> <pane-id> <path>". --repo, --base, --label and --no-focus let
+# it run outside the repo's own pane.
 set -euo pipefail
 
 handoff_agent=false
 handoff_required=false
 handoff_context=''
 agent_mode='continue'
+repo=''
+base=''
+label=''
+focus=--focus
+prompt_file=''
+spawn_agent=claude
+spawn_agent_args=''
+permission_mode=auto
+need_value() {
+    if [[ $2 -lt 2 ]]; then
+        printf 'herdr-worktree: %s requires a value\n' "$1" >&2
+        exit 2
+    fi
+}
 while [[ "${1:-}" == --* ]]; do
     case "$1" in
+        --repo | --base | --label | --prompt-file | --agent | --agent-args | --permission-mode)
+            need_value "$1" $#
+            case "$1" in
+                --repo) repo=$2 ;;
+                --base) base=$2 ;;
+                --label) label=$2 ;;
+                --prompt-file) prompt_file=$2 ;;
+                --agent) spawn_agent=$2 ;;
+                --agent-args) spawn_agent_args=$2 ;;
+                --permission-mode) permission_mode=$2 ;;
+            esac
+            shift 2
+            ;;
+        --no-focus)
+            focus=--no-focus
+            shift
+            ;;
         --handoff-agent)
             handoff_agent=true
             handoff_required=true
@@ -36,10 +74,7 @@ while [[ "${1:-}" == --* ]]; do
             shift
             ;;
         --context)
-            if [[ $# -lt 2 ]]; then
-                printf '%s\n' 'herdr-worktree: --context requires a value' >&2
-                exit 2
-            fi
+            need_value "$1" $#
             handoff_context=$2
             shift 2
             ;;
@@ -54,13 +89,19 @@ while [[ "${1:-}" == --* ]]; do
     esac
 done
 
-if [[ $# -gt 1 ]]; then
+if [[ $# -gt 1 || (-n "$prompt_file" && ($# -eq 0 || "$handoff_agent" == true)) ]]; then
     printf 'usage: %s [--handoff-agent|--fresh-agent|--handoff-if-present] [--context text] [branch]\n' "$0" >&2
+    printf '       %s --prompt-file file [--agent claude|copilot] [--agent-args args] [--permission-mode mode]\n' "$0" >&2
+    printf '          [--repo dir] [--base branch] [--label text] [--no-focus] branch\n' >&2
     exit 2
 fi
 
-current=$(herdr pane current --current)
-cwd=$(jq -r '.result.pane.cwd' <<<"$current")
+if [[ -n "$repo" ]]; then
+    cwd=$repo
+else
+    current=$(herdr pane current --current)
+    cwd=$(jq -r '.result.pane.cwd' <<<"$current")
+fi
 # A keybinding runs this picker in its own temporary pane. Herdr provides the
 # pane that opened it separately; capture its agent before changing focus.
 source_pane_id=${HERDR_ACTIVE_PANE_ID:-${HERDR_PANE_ID:-}}
@@ -138,13 +179,32 @@ fi
 branch_slug=$(tr '/' '-' <<<"$branch")
 worktree_path="$repo_root/.worktrees/$branch_slug"
 
+create_args=(--cwd "$repo_root" --branch "$branch")
+if [[ -n "$base" ]]; then
+    git -C "$repo_root" fetch -q origin "$base" || true
+    create_args+=(--base "origin/$base")
+fi
+create_args+=(--path "$worktree_path")
+[[ -z "$label" ]] || create_args+=(--label "$label")
+create_args+=("$focus")
+
+if [[ -n "$prompt_file" ]]; then
+    # A task agent never reuses a checkout: that could start a second agent on
+    # the same work.
+    if [[ -e "$worktree_path" ]]; then
+        printf 'worktree %s already exists\n' "$worktree_path" >&2
+        exit 1
+    fi
+    # Forget worktrees whose folder was deleted by hand, or git refuses the path.
+    git -C "$repo_root" worktree prune
+    created=$(herdr worktree create "${create_args[@]}")
 # Reopen a registered checkout instead of trying to create it again. Herdr
 # focuses an already-open workspace and opens a new workspace for a checkout
 # that exists only on disk.
-if git -C "$repo_root" worktree list --porcelain | grep -Fxq "worktree $worktree_path"; then
-    created=$(herdr worktree open --cwd "$repo_root" --path "$worktree_path" --focus)
+elif git -C "$repo_root" worktree list --porcelain | grep -Fxq "worktree $worktree_path"; then
+    created=$(herdr worktree open --cwd "$repo_root" --path "$worktree_path" "$focus")
 else
-    created=$(herdr worktree create --cwd "$repo_root" --branch "$branch" --path "$worktree_path" --focus)
+    created=$(herdr worktree create "${create_args[@]}")
 fi
 
 workspace_id=$(jq -r '.result.workspace.workspace_id' <<<"$created")
@@ -172,8 +232,10 @@ if [[ "$already_open" == true ]]; then
     herdr tab focus "$agents_tab_id" >/dev/null
 else
     agents_tab_id=$(jq -r '.result.tab.tab_id' <<<"$created")
-    agents_pane_id=$(jq -r '.result.root_pane.pane_id' <<<"$created")
-    herdr tab rename "$agents_tab_id" "Agents"
+    agents_pane_id=$(jq -r '.result.root_pane.pane_id // empty' <<<"$created")
+    [[ -n "$agents_pane_id" ]] ||
+        agents_pane_id=$(herdr pane list --workspace "$workspace_id" | jq -r '.result.panes[0].pane_id')
+    herdr tab rename "$agents_tab_id" "Agents" >/dev/null
 fi
 
 # Same default tabs as herdr-sessionizer's new workspaces (see that script
@@ -188,8 +250,28 @@ create_tab() {
 
 if [[ "$already_open" != true ]]; then
     diff_pane_id=$(create_tab "Diff")
-    herdr pane run "$diff_pane_id" hunk diff --theme catppuccin-mocha --sidebar --mode unified --watch
+    if command -v hunk >/dev/null; then
+        herdr pane run "$diff_pane_id" hunk diff --theme catppuccin-mocha --sidebar --mode unified --watch >/dev/null
+    fi
     create_tab "Run" >/dev/null
+fi
+
+if [[ -n "$prompt_file" ]]; then
+    prompt="$worktree_path/.issue-prompt.md"
+    cp "$prompt_file" "$prompt"
+    echo ".issue-prompt.md" >>"$(git -C "$worktree_path" rev-parse --path-format=absolute --git-path info/exclude)" 2>/dev/null || true
+    case "$spawn_agent" in
+        # The model sometimes rebuilds paths without .worktrees/<branch>,
+        # landing in the main checkout; let it read there instead of
+        # prompting (edits still ask).
+        copilot) agent_cmd="copilot --add-dir $repo_root${spawn_agent_args:+ $spawn_agent_args} -i" ;;
+        *) agent_cmd="claude --permission-mode $permission_mode${spawn_agent_args:+ $spawn_agent_args}" ;;
+    esac
+    # A pane command, not herdr agent start: the prompt has line breaks, and
+    # herdr cannot pass those as an agent argument.
+    herdr pane run "$agents_pane_id" "$agent_cmd \"\$(cat $prompt)\"" >/dev/null
+    echo "$workspace_id $agents_pane_id $worktree_path"
+    exit 0
 fi
 
 if [[ "$handoff_agent" == true && -n "$agent_kind" ]]; then
