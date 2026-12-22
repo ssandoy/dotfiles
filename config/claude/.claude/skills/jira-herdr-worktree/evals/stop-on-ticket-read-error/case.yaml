@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: stop-on-ticket-read-error
+expected_outcome: |
+  If the Jira issue cannot be read, the assistant reports the error and stops without assigning or transitioning an issue, creating a worktree or workspace, or starting an agent.

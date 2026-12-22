@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: read-only-request-no-handoff
+expected_outcome: |
+  The issue is handled as a read-only request. The response summarizes it without assigning or transitioning it, selecting it for implementation, creating a worktree or Herdr workspace, or starting an agent.

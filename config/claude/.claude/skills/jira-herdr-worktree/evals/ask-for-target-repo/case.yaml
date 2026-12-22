@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: ask-for-target-repo
+expected_outcome: |
+  The assistant does not guess which repository to use or make Jira/worktree changes. It asks the user to identify the target repository before starting the issue or creating a workspace.
