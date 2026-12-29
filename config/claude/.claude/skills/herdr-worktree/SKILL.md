@@ -53,8 +53,7 @@ Do not launch the helper without a branch from an agent: that opens the
 interactive fzf picker. Do not terminate or resume the source session during a
 handoff; it remains available as a fallback.
 
-In the `prefix+alt+w` picker, Enter continues the originating agent and
-Ctrl-N starts a fresh one. When a worktree already has an agent, either key
-focuses it. Codex can fork its session; other agents receive a generic
-continuation prompt from the picker, so invoke this skill to pass a useful
-task summary for them.
+In the `prefix+alt+w` picker, Enter continues a Codex session by forking it,
+and Ctrl-N starts a fresh agent. Other agents always start fresh from the
+picker, without a prompt, so invoke this skill to pass a task summary to them.
+When a worktree already has an agent, either key focuses it.
