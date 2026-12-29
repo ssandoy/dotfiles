@@ -1,6 +1,6 @@
 ---
 name: herdr-worktree
-description: Create a Git worktree as a Herdr workspace and continue the current agent or start a fresh one there. Use when the user asks to hand off, fork, or isolate current work in a worktree. Requires the agent to be running inside Herdr.
+description: Create a Git worktree as a Herdr workspace, in the current repository or another local one, and continue the current agent or start a fresh one there. Use when the user asks to hand off, fork, or isolate current work in a worktree, or to continue the task in a worktree of another repository. Requires the agent to be running inside Herdr.
 ---
 
 # Herdr Worktree
@@ -10,8 +10,15 @@ Git or Herdr orchestration.
 
 1. Verify `HERDR_ENV=1` and `HERDR_PANE_ID` are both set. If either is missing,
    explain that agent handoff requires a Herdr-managed pane and stop.
-2. Confirm the current working directory belongs to the repository the user
-   intends to isolate.
+2. Find the target repository. By default it is the repository of the current
+   working directory. If the user names another repository, find its local
+   clone (usually `~/git/<name>`) and its origin default branch:
+
+   ```bash
+   git -C "$repo" symbolic-ref --short refs/remotes/origin/HEAD | sed 's|^origin/||'
+   ```
+
+   If the clone or the default branch is not clear, ask before you continue.
 3. Choose a short, descriptive branch name from the task when the user did not
    supply one. Use a Git-safe kebab-case name and preserve an explicitly given
    name.
@@ -24,6 +31,11 @@ Git or Herdr orchestration.
      --context "$handoff_summary" \
      "$branch"
    ```
+
+   For another repository, add `--repo "$repo" --base "$default_branch"`. The
+   worktree then starts from the fetched `origin/<default-branch>`, not from
+   the current `HEAD`. Give the agent the full context it needs there: it
+   cannot see the source repository's uncommitted changes.
 
    This creates and focuses the Herdr workspace, adds its Agents, Diff, and Run
    tabs, starts the same kind of agent in the Agents pane, and prompts it to
