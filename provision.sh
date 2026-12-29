@@ -361,7 +361,7 @@ install_worktree_sweep() {
   local target_home
 
   target_home="$(get_target_home)" || return 0
-  if ! run_as_target_user "$target_home/.local/bin/worktree-sweep" install; then
+  if ! run_as_target_user "$target_home/.local/bin/worktree-sweep" install --keep-choice; then
     log "Could not install the daily worktree sweep; run 'worktree-sweep install' as your own user"
   fi
 }

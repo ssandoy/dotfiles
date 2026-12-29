@@ -129,6 +129,29 @@ workspace_check() {
 
 # --- Checks ----------------------------------------------------------------
 
+# Without a UTF-8 locale, lsof writes other characters as escapes, and the
+# process check would then miss them.
+plain_path() {
+    local LC_ALL=C
+    [[ "$1" != *[!\ -~]* && "$1" != *\\* ]]
+}
+
+# Git hides changes to files with the skip-worktree or assume-unchanged flag,
+# and deletes them without a warning. A skip-worktree file that is not on disk
+# is only a sparse checkout.
+hidden_changes() {
+    local path=$1 line
+    g "$path" ls-files -v -z >"$work/flags" 2>/dev/null || return 0
+    while IFS= read -r -d '' line; do
+        case "$line" in
+            'H '*) ;;
+            'S '*) [[ ! -e "$path/${line#??}" ]] || return 0 ;;
+            [hsmrck]' '*) return 0 ;;
+        esac
+    done <"$work/flags"
+    return 1
+}
+
 # local_check <repo> <path> <locked>: sets $why if the worktree must stay, and
 # $ws to the Herdr workspace that would close with it.
 local_check() {
@@ -137,6 +160,15 @@ local_check() {
     why=''
     if ! gitdir=$(g "$path" rev-parse --absolute-git-dir 2>/dev/null); then
         why='cannot read its Git folder'
+        return
+    fi
+    if ! plain_path "$path"; then
+        why='special characters in its path, cannot check its processes'
+        return
+    fi
+    if ! g "$repo" worktree list --porcelain >"$work/nested" 2>/dev/null ||
+        outer=$path awk 'index($0, "worktree " ENVIRON["outer"] "/") == 1 {found = 1} END {exit !found}' "$work/nested"; then
+        why='another worktree is inside it'
         return
     fi
     workspace_check "$repo" "$path"
@@ -157,6 +189,9 @@ local_check() {
         return
     elif [[ -n "$changes" ]]; then
         why='uncommitted or untracked files'
+        return
+    elif hidden_changes "$path"; then
+        why='changes that can be hidden from git status'
         return
     fi
     files=("$gitdir/HEAD")
@@ -255,12 +290,28 @@ archive_ignored() {
     (umask 077 && tar -czf "$archive" -C "$path" --null -T "$work/to-archive" 2>/dev/null)
 }
 
+# Git deletes file by file and stops at the first error, so a folder that it
+# cannot empty (for example Docker data) would leave half a worktree.
+can_delete() {
+    find "$1" -type d ! \( -user "$(id -u)" -perm -700 \) >"$work/blocked" 2>/dev/null &&
+        [[ ! -s "$work/blocked" ]]
+}
+
 # remove_worktree <repo> <path> <name> <head> <branch> <finish> <locked>
 # Sets $why if the worktree stays.
 remove_worktree() {
-    local repo=$1 path=$2 name=$3 head=$4 branch=$5 finish=$6 locked=$7 archive
-    if ! archive_ignored "$path" \
-        "$state/archive/$(date +%Y%m%dT%H%M%S)-$(basename "$repo")-${name//[^A-Za-z0-9._-]/-}.tar.gz"; then
+    local repo=$1 path=$2 name=$3 head=$4 branch=$5 finish=$6 locked=$7 archive target base try=0
+    base="$state/archive/$(date +%Y%m%dT%H%M%S)-$(basename "$repo")-${name//[^A-Za-z0-9._-]/-}"
+    target=$base.tar.gz
+    while [[ -e "$target" ]]; do
+        try=$((try + 1))
+        target=$base-$try.tar.gz
+    done
+    if ! can_delete "$path"; then
+        why='cannot delete all its folders'
+        return
+    fi
+    if ! archive_ignored "$path" "$target"; then
         why='cannot archive ignored files'
         problems=1
     # The archive can take time, so check again right before the removal.
@@ -278,20 +329,24 @@ remove_worktree() {
         why='cannot write the log'
         problems=1
     fi
-    if [[ -z "$why" ]]; then
-        if [[ -n "$ws" ]]; then
-            herdr worktree remove --workspace "$ws" >/dev/null 2>&1
-        else
-            git -C "$repo" worktree remove "$path" >/dev/null 2>&1
-        fi
-        if [[ -e "$path" ]]; then
-            why='Git or Herdr refused to remove it'
-            problems=1
-        elif [[ "$finish" == merged ]]; then
-            git -C "$repo" branch -D "$branch" >/dev/null 2>&1
-        fi
+    if [[ -n "$why" ]]; then
+        [[ "$archive" == '-' ]] || rm -f "$archive"
+        return
     fi
-    [[ -z "$why" || "$archive" == '-' ]] || rm -f "$archive"
+
+    # From here on the archive can be the only copy, so it always stays.
+    if [[ -n "$ws" ]]; then
+        herdr worktree remove --workspace "$ws" >/dev/null 2>&1
+    else
+        git -C "$repo" worktree remove "$path" >/dev/null 2>&1
+    fi
+    if [[ -e "$path" ]]; then
+        why="removal is incomplete; copy of its ignored files: $archive"
+        problems=1
+        log_removal "$path" "$branch" "$head" "$archive (incomplete)"
+    elif [[ "$finish" == merged ]]; then
+        git -C "$repo" branch -D "$branch" >/dev/null 2>&1
+    fi
 }
 
 log_removal() { # <path> <branch> <commit> <archive>
@@ -446,16 +501,30 @@ PLIST
     return 1
 }
 
+save_mode() { mkdir -p "$state" && echo "$1" >"$state/job-mode"; }
+
 install_job() {
-    local options=(--scheduled --apply) what='removes finished worktrees'
+    local options=(--scheduled --apply) what='removes finished worktrees' mode=apply
     case "${1:-}" in
         '') ;;
-        --report) options=(--scheduled) what='only reports' ;;
+        --report) mode=report ;;
+        # Provisioning must not turn on what the user turned off.
+        --keep-choice)
+            mode=$(cat "$state/job-mode" 2>/dev/null) || mode=apply
+            if [[ "$mode" == off ]]; then
+                echo 'worktree-sweep: the daily job stays off'
+                return
+            fi
+            ;;
         *)
             usage >&2
             exit 2
             ;;
     esac
+    if [[ "$mode" == report ]]; then
+        options=(--scheduled)
+        what='only reports'
+    fi
     if [[ ! -x "$job" ]]; then
         printf 'worktree-sweep: %s does not exist; run stow-all.sh first\n' "$job" >&2
         exit 1
@@ -468,6 +537,7 @@ install_job() {
         echo 'worktree-sweep: cannot install the daily job' >&2
         exit 1
     }
+    save_mode "$mode"
     printf 'worktree-sweep runs every day at 12:30 and %s\n' "$what"
 }
 
@@ -480,6 +550,7 @@ uninstall_job() {
         rm -f "$units/worktree-sweep.service" "$units/worktree-sweep.timer"
         systemctl --user daemon-reload
     fi
+    save_mode off
     echo 'the daily job is not installed'
 }
 

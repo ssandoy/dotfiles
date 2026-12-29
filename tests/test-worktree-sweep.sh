@@ -9,7 +9,7 @@ tmp=$(cd "$tmp" && pwd -P)
 pids=()
 cleanup() {
     [[ ${#pids[@]} -eq 0 ]] || kill "${pids[@]}" 2>/dev/null || true
-    chmod -R u+w "$tmp" 2>/dev/null || true
+    chmod -R u+rwx "$tmp" 2>/dev/null || true
     rm -rf "$tmp"
 }
 trap cleanup EXIT
@@ -107,6 +107,7 @@ pr() { # pr <state> [head] [fork]: one PR as JSON, number 7
 prs() { # prs <branch> <json...>
     local branch=$1 IFS=,
     shift
+    mkdir -p "$(dirname "$FAKE/prs/$branch")"
     printf '[%s]\n' "$*" >"$FAKE/prs/$branch"
 }
 make_merged() { # make_merged <name>: a finished worktree
@@ -319,6 +320,56 @@ out=$("$script" --apply 2>&1) || true
 expect removed no-log "PR merged"
 check "the lock is released" test ! -e "$XDG_STATE_HOME/worktree-sweep/lock"
 
+# Work that Git itself does not protect.
+printf 'data/\n' >>"$(git -C "$repo" rev-parse --absolute-git-dir)/info/exclude"
+make_merged no-delete; mkdir "$wt/data"; echo s >"$wt/.env"; echo d >"$wt/data/db"; chmod 500 "$wt/data"
+make_merged no-read; mkdir "$wt/data"; echo d >"$wt/data/db"; chmod 000 "$wt/data"
+make_merged outer
+git -C "$repo" worktree add -q -b inner "$wt/.worktrees/inner" origin/main; age "$wt/.worktrees/inner"
+echo edit >>"$wt/.worktrees/inner/.gitignore"
+make_merged skip-flag; git -C "$wt" update-index --skip-worktree file; echo local >>"$wt/file"; age "$wt"
+make_merged assume-flag; git -C "$wt" update-index --assume-unchanged file; echo local >>"$wt/file"; age "$wt"
+make_merged sparse; git -C "$wt" update-index --skip-worktree file; rm "$wt/file"; age "$wt"
+make_merged målform; run_inside "$wt"
+make_merged a-b; echo one >"$wt/.env"
+make_merged a/b; echo two >"$wt/.env"
+fake date 'case $* in +%Y%m%dT%H%M%S) echo 20260101T000000 ;; *) exec '"$(command -v date)"' "$@" ;; esac'
+sleep 0.5
+code=0; out=$(LC_ALL=C "$script" --apply 2>&1) || code=$?
+rm "$FAKE/bin/date"
+expect keep no-delete "cannot delete all its folders"
+check "no-delete: .env stays" test -e "$repo/.worktrees/no-delete/.env"
+expect keep no-read "cannot"
+check "no-read: folder stays" test -d "$repo/.worktrees/no-read/data"
+expect keep outer "another worktree is inside it"
+check "inner: its edit stays" grep -q edit "$repo/.worktrees/outer/.worktrees/inner/.gitignore"
+expect keep skip-flag "hidden from git status"
+expect keep assume-flag "hidden from git status"
+expect removed sparse "PR merged"
+check "a name outside ASCII stays when its processes are unclear" test -d "$repo/.worktrees/målform"
+expect removed a-b "PR merged"
+expect removed a/b "PR merged"
+check "a-b and a/b each have an archive" \
+    test "$(find "$XDG_STATE_HOME/worktree-sweep/archive" -name '*-a-b*' | wc -l)" -eq 2
+chmod -R u+rwx "$repo/.worktrees/no-delete" "$repo/.worktrees/no-read"
+git -C "$repo" worktree lock "$repo/.worktrees/no-delete"
+git -C "$repo" worktree lock "$repo/.worktrees/no-read"
+
+# Git stops halfway: it deleted .env, but the folder is still there.
+make_merged halfway; echo s >"$wt/.env"
+real_git=$(command -v git)
+export real_git
+fake git 'if [[ "$*" == *"worktree remove"*halfway ]]; then rm "${@: -1}/.env"; exit 1; fi; exec "$real_git" "$@"'
+code=0; out=$("$script" --apply 2>&1) || code=$?
+rm "$FAKE/bin/git"
+expect keep halfway "removal is incomplete"
+archive=$(find "$XDG_STATE_HOME/worktree-sweep/archive" -name '*halfway*')
+check "halfway: the archive stays" has "$(tar -tzf "$archive")" .env
+check "halfway: the report names the archive" has "$out" "$archive"
+check "halfway: exits 1" test "$code" -eq 1
+check "halfway: the log says so" has "$(grep halfway "$XDG_STATE_HOME/worktree-sweep/removed.log" | tail -1)" incomplete
+git -C "$repo" worktree lock "$repo/.worktrees/halfway"
+
 # --- Daily job -------------------------------------------------------------
 fake systemctl 'echo "systemctl $*" >>"$FAKE/jobs.log"'
 fake launchctl 'echo "launchctl $*" >>"$FAKE/jobs.log"; [[ "$1" != bootout ]] || exit 3'
@@ -341,6 +392,9 @@ check "the timer is on" has "$(cat "$FAKE/jobs.log")" "systemctl --user enable -
 check "--report turns removal off" lacks "$(cat "$units/worktree-sweep.service")" --apply
 "$script" install >/dev/null
 check "install turns removal on again" has "$(cat "$units/worktree-sweep.service")" --apply
+"$script" install --report >/dev/null
+"$script" install --keep-choice >/dev/null
+check "provisioning keeps report mode" lacks "$(cat "$units/worktree-sweep.service")" --apply
 fake systemctl 'exit 1'
 if "$script" install >/dev/null 2>&1; then bad "install hides a systemd failure"; else ok; fi
 fake systemctl 'echo "systemctl $*" >>"$FAKE/jobs.log"'
@@ -348,6 +402,12 @@ fake systemctl 'echo "systemctl $*" >>"$FAKE/jobs.log"'
 check "uninstall stops the timer" has "$(cat "$FAKE/jobs.log")" "systemctl --user disable --now worktree-sweep.timer"
 check "uninstall removes the units" test ! -e "$units/worktree-sweep.service" -a ! -e "$units/worktree-sweep.timer"
 "$script" uninstall >/dev/null || bad "a second uninstall exits with $?"
+"$script" install --keep-choice >/dev/null || bad "install --keep-choice exits with $?"
+check "provisioning keeps an uninstall" test ! -e "$units/worktree-sweep.timer"
+rm -rf "$XDG_STATE_HOME/worktree-sweep/job-mode"
+"$script" install --keep-choice >/dev/null
+check "a new machine gets removal" has "$(cat "$units/worktree-sweep.service")" --apply
+"$script" uninstall >/dev/null
 
 fake uname 'echo Darwin'
 "$script" install >/dev/null || bad "install on macOS exits with $?"
