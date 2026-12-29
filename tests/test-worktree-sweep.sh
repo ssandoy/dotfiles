@@ -65,6 +65,7 @@ cd "$FAKE/herdr"
 case "$1 $2" in
 "worktree list") jq -s "{result:{worktrees:.}}" worktrees/* ;;
 "workspace list") jq -s "{result:{workspaces:.}}" workspaces/* ;;
+"workspace focus") ;;
 "pane list") jq -s "{result:{panes:.}}" panes/* ;;
 "agent list") jq -s "{result:{agents:.}}" agents/* ;;
 "pane process-info") jq "{result:{process_info:{shell_pid:.}}}" "pids/$4" ;;
@@ -266,6 +267,8 @@ done
 check "detached: folder is gone" test ! -e "$repo/.worktrees/detached"
 check "idle workspace: folder is gone" test ! -e "$repo/.worktrees/ws-idle"
 check "idle workspace: herdr closed it" has "$(cat "$FAKE/herdr.log")" "worktree remove --workspace w1"
+check "the focus goes back to the focused workspace" \
+    test "$(grep -A1 'worktree remove' "$FAKE/herdr.log" | tail -1)" = "workspace focus w6"
 check "herdr closed no other workspace" test "$(grep -c 'worktree remove' "$FAKE/herdr.log")" -eq 1
 check "herdr never gets --force" lacks "$(cat "$FAKE/herdr.log")" --force
 while IFS= read -r name; do

@@ -187,8 +187,9 @@ commits, or that the commits are already in the default branch. Provisioning
 installs it as a daily job (systemd on Linux, launchd on macOS).
 
 A worktree stays if it has uncommitted files, a lock, a working agent, an
-unfinished merge or rebase, or activity in the last 3 days. It also stays if a
-check cannot run. An idle Herdr workspace is closed together with its worktree.
+unfinished merge or rebase, another worktree inside it, or activity in the last
+3 days. It also stays if a check cannot run, or if its path has characters
+outside ASCII. An idle Herdr workspace is closed together with its worktree.
 
 | Command | Result |
 |---|---|
