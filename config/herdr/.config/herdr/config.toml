@@ -139,10 +139,14 @@ key = "prefix+alt+f"
 type = "pane"
 command = "zsh -lic ghprs"
 
+# Searches agents (blocked and done first) and workspaces, then focuses the pick.
 [[keys.command]]
 key = "ctrl+tab"
-type = "pane"
+type = "popup"
 command = "$HOME/.config/herdr/herdr-session-browser"
+description = "switch agent or workspace"
+width = "80%"
+height = "70%"
 
 [[keys.command]]
 key = "prefix+o"

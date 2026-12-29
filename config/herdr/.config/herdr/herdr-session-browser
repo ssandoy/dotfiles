@@ -1,81 +1,86 @@
 #!/usr/bin/env bash
-# herdr port of tmux-session-browser: fzf-pick another workspace and focus it.
-# herdr's workspace API doesn't expose a last-focused timestamp (unlike tmux's
-# #{session_last_attached}), so instead of most-recently-used first this
-# sorts workspaces by agent attention: blocked, then done, then working, then
-# idle/unknown, keeping `herdr workspace list` order within each group.
+# fzf-pick an agent or a workspace and focus it. Runs in a herdr popup (see
+# ctrl+tab in config.toml), so it does not change the pane layout.
+#
+# Agents come first, then workspaces. herdr's API has no last-focused
+# timestamp, so both groups sort by attention: blocked, done (not seen yet),
+# working, idle, unknown. The focused agent and workspace are left out.
 set -euo pipefail
 
-# Repeated presses of the keybinding used to spawn a fresh picker pane every
-# time instead of reusing the existing one (a new pane doesn't always grab
-# focus reliably), stacking up orphaned fzf processes that silently ate every
-# later keypress and made herdr look frozen. Track the last pane we opened in
-# a lock file and close it before opening a new one, so retries replace
-# instead of stacking.
-lock_file="${XDG_RUNTIME_DIR:-/tmp}/herdr-session-browser.pane"
-own_pane_id=$(herdr pane current | jq -r '.result.pane.pane_id')
-
-if [[ -f "$lock_file" ]]; then
-    stale_pane_id=$(<"$lock_file")
-    if [[ -n "$stale_pane_id" && "$stale_pane_id" != "$own_pane_id" ]]; then
-        herdr pane close "$stale_pane_id" >/dev/null 2>&1 || true
-    fi
-fi
-echo "$own_pane_id" >"$lock_file"
-trap 'rm -f "$lock_file"' EXIT
-
 workspaces_json=$(herdr workspace list)
+agents_json=$(herdr agent list)
 
 current_label=$(jq -r '.result.workspaces[] | select(.focused) | .label' <<<"$workspaces_json")
+header="${current_label:+in $current_label | }tab/btab: move | enter: switch | esc: cancel"
 
-border_label=" Workspace Browser"
-if [[ -n "$current_label" ]]; then
-    border_label="${border_label}: ${current_label}"
-fi
-border_label="${border_label} "
-
+# Rows are "<agent|workspace> TAB <id> TAB <display>"; fzf shows and searches
+# only the display column.
 rows=$(
-    jq -r '
-        {blocked: 0, done: 1, working: 2, idle: 3} as $rank |
-        {blocked: "!", done: "✓", working: "…", idle: " "} as $icon |
-        [.result.workspaces[] | select(.focused | not)] |
-        sort_by($rank[.agent_status] // 4)[] |
-        [.workspace_id, ($icon[.agent_status] // " ") + " " + .label] | @tsv
-    ' <<<"$workspaces_json"
+    jq -rn --argjson w "$workspaces_json" --argjson a "$agents_json" '
+        def clean: (. // "") | gsub("[[:cntrl:]]"; " ");
+        def pad($n): . + (" " * ([$n - length, 0] | max));
+        def color($c): "\u001b[" + $c + "m" + . + "\u001b[0m";
+        def rank: {blocked: 0, done: 1, working: 2, idle: 3}[.agent_status // ""] // 4;
+        def icon: {
+            blocked: ("!" | color("33")),
+            done: ("✓" | color("32")),
+            working: ("…" | color("36"))
+        }[.agent_status // ""] // " ";
+
+        # Show a linked worktree as "<repo>/<worktree>".
+        def name: (.label | clean) as $label | (.worktree.repo_name | clean) as $repo |
+            if .worktree.is_linked_worktree and $repo != "" and $repo != $label
+            then $repo + "/" + $label else $label end;
+
+        [$w.result.workspaces[] | . + {space: name}] as $spaces |
+        ($spaces | map({key: .workspace_id, value: .space}) | from_entries) as $names |
+        [$a.result.agents[] | . + {
+            space: ($names[.workspace_id] // .workspace_id),
+            who: ((.agent // .name // "agent") | clean),
+            title: ((.terminal_title_stripped // .terminal_title) | clean)
+        }] as $agents |
+        # Align the titles, but let a very long workspace name overflow.
+        ([$agents[].space | length] | max // 0 | [., 32] | min) as $width |
+        (
+            ($agents | map(select(.focused | not)) | sort_by(rank)[] |
+                ["agent", .pane_id, icon + " " + (.who | pad(8) | color("35")) + " "
+                    + (.space | pad($width)) + "  " + .title]),
+            ($spaces | map(select(.focused | not)) | sort_by(rank)[] |
+                .workspace_id as $id |
+                ([$agents[] | select(.workspace_id == $id) | .title | select(. != "")]
+                    | join(" · ")) as $titles |
+                ["workspace", .workspace_id, icon + " " + ("space" | pad(8) | color("34")) + " "
+                    + (.space | pad($width)) + "  " + $titles])
+        ) | join("\t")
+    '
 )
 
-if [[ -z "$rows" ]]; then
-    exit 0
-fi
+[[ -n "$rows" ]] || exit 0
 
+# --exact with --no-sort: every typed word must match, and the attention order
+# stays the same while filtering.
 selected=$(
     printf '%s\n' "$rows" | fzf \
+        --ansi \
         --delimiter=$'\t' \
-        --with-nth=2 \
-        --prompt 'workspace > ' \
+        --with-nth=3 \
+        --exact \
+        --no-sort \
+        --prompt 'search > ' \
         --layout=reverse \
-        --border=rounded \
-        --border-label "$border_label" \
-        --border-label-pos=2 \
-        --header 'tab/btab: move | enter: switch | esc: cancel' \
+        --header "$header" \
         --header-first \
         --info=inline-right \
         --padding=1,2 \
         --highlight-line \
         --pointer='>' \
+        --gutter=' ' \
         --no-scrollbar \
         --ellipsis='...' \
-        --color='bg:-1,bg+:#313244,fg:#cdd6f4,fg+:#f5e0dc,hl:#f38ba8,hl+:#f38ba8,prompt:#cba6f7,pointer:#f5c2e7,marker:#a6e3a1,spinner:#f9e2af,info:#89b4fa,border:#45475a,label:#cba6f7,header:#7f849c' \
-        --no-sort \
+        --color='bg:-1,bg+:#313244,fg:#cdd6f4,fg+:#f5e0dc,hl:#f38ba8,hl+:#f38ba8,prompt:#cba6f7,pointer:#f5c2e7,marker:#a6e3a1,spinner:#f9e2af,info:#89b4fa,header:#7f849c' \
         --cycle \
-        --bind 'tab:down,btab:up' \
-        --exit-0
+        --bind 'tab:down,btab:up'
 ) || exit 0
 
-if [[ -z "$selected" ]]; then
-    exit 0
-fi
-
-workspace_id=$(cut -f1 <<<"$selected")
-
-herdr workspace focus "$workspace_id"
+IFS=$'\t' read -r kind id _ <<<"$selected"
+herdr "$kind" focus "$id" >/dev/null
