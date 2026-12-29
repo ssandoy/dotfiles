@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Tests for worktree-sweep. Everything runs in a temporary folder with a fake
+# Tests for worktree-cleanup. Everything runs in a temporary folder with a fake
 # gh and a fake herdr; the real repositories and timers are never touched.
 # shellcheck disable=SC2016 # the fake commands expand their variables later
 set -euo pipefail
-script=$(cd "$(dirname "$0")/.." && pwd)/config/worktree-sweep/.local/bin/worktree-sweep
+script=$(cd "$(dirname "$0")/.." && pwd)/config/worktree-cleanup/.local/bin/worktree-cleanup
 tmp=$(mktemp -d)
 tmp=$(cd "$tmp" && pwd -P)
 pids=()
@@ -14,12 +14,12 @@ cleanup() {
 }
 trap cleanup EXIT
 
-export HOME="$tmp/home" WORKTREE_SWEEP_ROOT="$tmp/root" FAKE="$tmp/fake"
+export HOME="$tmp/home" WORKTREE_CLEANUP_ROOT="$tmp/root" FAKE="$tmp/fake"
 export XDG_STATE_HOME="$tmp/state" XDG_CONFIG_HOME="$tmp/config"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 unset GIT_DIR GIT_WORK_TREE
-mkdir -p "$HOME" "$WORKTREE_SWEEP_ROOT" "$FAKE/prs" "$FAKE/bin"
+mkdir -p "$HOME" "$WORKTREE_CLEANUP_ROOT" "$FAKE/prs" "$FAKE/bin"
 export PATH="$FAKE/bin:$PATH"
 
 passed=0
@@ -77,7 +77,7 @@ case "$1 $2" in
 esac'
 
 make_repo() { # make_repo <name>
-    repo="$WORKTREE_SWEEP_ROOT/$1"
+    repo="$WORKTREE_CLEANUP_ROOT/$1"
     git init -q --bare -b main "$tmp/$1.git"
     git clone -q "$tmp/$1.git" "$repo" 2>/dev/null
     printf '.worktrees/\n.env\nnode_modules/\n' >"$repo/.gitignore"
@@ -258,7 +258,7 @@ out=$("$script" --apply 2>&1) || bad "--apply exits with $?"
 expect removed merged "PR merged"
 check "merged: folder is gone" test ! -e "$repo/.worktrees/merged"
 check "merged: branch is gone" bash -c "! git -C '$repo' rev-parse -q --verify refs/heads/merged"
-log=$(cat "$XDG_STATE_HOME/worktree-sweep/removed.log")
+log=$(cat "$XDG_STATE_HOME/worktree-cleanup/removed.log")
 check "the log has the path, branch and commit" has "$log" "$repo/.worktrees/merged"$'\t'"merged"$'\t'"$head"$'\t-'
 for name in closed in-main; do
     check "$name: folder is gone" test ! -e "$repo/.worktrees/$name"
@@ -276,12 +276,12 @@ while IFS= read -r name; do
 done <<<"$kept_names"
 check "a folder deleted by hand is pruned" lacks "$(git -C "$repo" worktree list)" gone-by-hand
 
-archive=$(ls "$XDG_STATE_HOME"/worktree-sweep/archive/*secrets*.tar.gz)
+archive=$(ls "$XDG_STATE_HOME"/worktree-cleanup/archive/*secrets*.tar.gz)
 files=$(tar -tzf "$archive")
 check "the archive has .env and no build output" test "$files" = "apps/a b/.env"
 check "the archive is private" test "$(find "$archive" -perm 600)" = "$archive"
 check "the log names the archive" has "$log" "$archive"
-check "no archive without ignored files" test "$(find "$XDG_STATE_HOME/worktree-sweep/archive" -type f | wc -l)" -eq 1
+check "no archive without ignored files" test "$(find "$XDG_STATE_HOME/worktree-cleanup/archive" -type f | wc -l)" -eq 1
 
 # Something changes between the first check and the removal.
 real_tar=$(command -v tar)
@@ -306,22 +306,22 @@ expect keep bad-tar "cannot archive ignored files"
 check "a failed archive exits 1" test "$code" -eq 1
 rm "$FAKE/bin/tar"
 
-chmod a-w "$XDG_STATE_HOME/worktree-sweep/removed.log"
+chmod a-w "$XDG_STATE_HOME/worktree-cleanup/removed.log"
 make_merged no-log
 code=0; out=$("$script" --apply 2>&1) || code=$?
 expect keep no-log "cannot write the log"
 check "a failed log exits 1" test "$code" -eq 1
-chmod u+w "$XDG_STATE_HOME/worktree-sweep/removed.log"
+chmod u+w "$XDG_STATE_HOME/worktree-cleanup/removed.log"
 
-mkdir "$XDG_STATE_HOME/worktree-sweep/lock"
-echo $$ >"$XDG_STATE_HOME/worktree-sweep/lock/pid"
+mkdir "$XDG_STATE_HOME/worktree-cleanup/lock"
+echo $$ >"$XDG_STATE_HOME/worktree-cleanup/lock/pid"
 out=$("$script" --apply 2>&1) || bad "a second run exits with $?"
 check "a second run stops" has "$out" "already running"
 check "a second run removes nothing" test -d "$repo/.worktrees/no-log"
-echo 99999999 >"$XDG_STATE_HOME/worktree-sweep/lock/pid"
+echo 99999999 >"$XDG_STATE_HOME/worktree-cleanup/lock/pid"
 out=$("$script" --apply 2>&1) || true
 expect removed no-log "PR merged"
-check "the lock is released" test ! -e "$XDG_STATE_HOME/worktree-sweep/lock"
+check "the lock is released" test ! -e "$XDG_STATE_HOME/worktree-cleanup/lock"
 
 # Work that Git itself does not protect.
 printf 'data/\n' >>"$(git -C "$repo" rev-parse --absolute-git-dir)/info/exclude"
@@ -353,7 +353,7 @@ check "a name outside ASCII stays when its processes are unclear" test -d "$repo
 expect removed a-b "PR merged"
 expect removed a/b "PR merged"
 check "a-b and a/b each have an archive" \
-    test "$(find "$XDG_STATE_HOME/worktree-sweep/archive" -name '*-a-b*' | wc -l)" -eq 2
+    test "$(find "$XDG_STATE_HOME/worktree-cleanup/archive" -name '*-a-b*' | wc -l)" -eq 2
 chmod -R u+rwx "$repo/.worktrees/no-delete" "$repo/.worktrees/no-read"
 git -C "$repo" worktree lock "$repo/.worktrees/no-delete"
 git -C "$repo" worktree lock "$repo/.worktrees/no-read"
@@ -366,19 +366,19 @@ fake git 'if [[ "$*" == *"worktree remove"*halfway ]]; then rm "${@: -1}/.env"; 
 code=0; out=$("$script" --apply 2>&1) || code=$?
 rm "$FAKE/bin/git"
 expect keep halfway "removal is incomplete"
-archive=$(find "$XDG_STATE_HOME/worktree-sweep/archive" -name '*halfway*')
+archive=$(find "$XDG_STATE_HOME/worktree-cleanup/archive" -name '*halfway*')
 check "halfway: the archive stays" has "$(tar -tzf "$archive")" .env
 check "halfway: the report names the archive" has "$out" "$archive"
 check "halfway: exits 1" test "$code" -eq 1
-check "halfway: the log says so" has "$(grep halfway "$XDG_STATE_HOME/worktree-sweep/removed.log" | tail -1)" incomplete
+check "halfway: the log says so" has "$(grep halfway "$XDG_STATE_HOME/worktree-cleanup/removed.log" | tail -1)" incomplete
 git -C "$repo" worktree lock "$repo/.worktrees/halfway"
 
 # --- Daily job -------------------------------------------------------------
 fake systemctl 'echo "systemctl $*" >>"$FAKE/jobs.log"'
 fake launchctl 'echo "launchctl $*" >>"$FAKE/jobs.log"; [[ "$1" != bootout ]] || exit 3'
 units="$XDG_CONFIG_HOME/systemd/user"
-plist="$HOME/Library/LaunchAgents/local.worktree-sweep.plist"
-job="$HOME/.local/bin/worktree-sweep"
+plist="$HOME/Library/LaunchAgents/local.worktree-cleanup.plist"
+job="$HOME/.local/bin/worktree-cleanup"
 
 fake uname 'echo Linux'
 if out=$("$script" install 2>&1); then bad "install works without the stowed script"; else ok; fi
@@ -386,30 +386,30 @@ check "install names the missing script" has "$out" "$job"
 mkdir -p "$HOME/.local/bin"; ln -s "$script" "$job"
 
 "$script" install >/dev/null || bad "install exits with $?"
-check "the job removes by default" grep -qE "^ExecStart=.*$job\"? --scheduled --apply$" "$units/worktree-sweep.service"
-check "the job finds mise tools" grep -qF "$HOME/.local/share/mise/shims:" "$units/worktree-sweep.service"
-check "the timer runs daily" grep -qxF 'OnCalendar=*-*-* 12:30' "$units/worktree-sweep.timer"
-check "the timer catches up" grep -qxF 'Persistent=true' "$units/worktree-sweep.timer"
-check "the timer is on" has "$(cat "$FAKE/jobs.log")" "systemctl --user enable --now worktree-sweep.timer"
+check "the job removes by default" grep -qE "^ExecStart=.*$job\"? --scheduled --apply$" "$units/worktree-cleanup.service"
+check "the job finds mise tools" grep -qF "$HOME/.local/share/mise/shims:" "$units/worktree-cleanup.service"
+check "the timer runs daily" grep -qxF 'OnCalendar=*-*-* 12:30' "$units/worktree-cleanup.timer"
+check "the timer catches up" grep -qxF 'Persistent=true' "$units/worktree-cleanup.timer"
+check "the timer is on" has "$(cat "$FAKE/jobs.log")" "systemctl --user enable --now worktree-cleanup.timer"
 "$script" install --report >/dev/null
-check "--report turns removal off" lacks "$(cat "$units/worktree-sweep.service")" --apply
+check "--report turns removal off" lacks "$(cat "$units/worktree-cleanup.service")" --apply
 "$script" install >/dev/null
-check "install turns removal on again" has "$(cat "$units/worktree-sweep.service")" --apply
+check "install turns removal on again" has "$(cat "$units/worktree-cleanup.service")" --apply
 "$script" install --report >/dev/null
 "$script" install --keep-choice >/dev/null
-check "provisioning keeps report mode" lacks "$(cat "$units/worktree-sweep.service")" --apply
+check "provisioning keeps report mode" lacks "$(cat "$units/worktree-cleanup.service")" --apply
 fake systemctl 'exit 1'
 if "$script" install >/dev/null 2>&1; then bad "install hides a systemd failure"; else ok; fi
 fake systemctl 'echo "systemctl $*" >>"$FAKE/jobs.log"'
 "$script" uninstall >/dev/null || bad "uninstall exits with $?"
-check "uninstall stops the timer" has "$(cat "$FAKE/jobs.log")" "systemctl --user disable --now worktree-sweep.timer"
-check "uninstall removes the units" test ! -e "$units/worktree-sweep.service" -a ! -e "$units/worktree-sweep.timer"
+check "uninstall stops the timer" has "$(cat "$FAKE/jobs.log")" "systemctl --user disable --now worktree-cleanup.timer"
+check "uninstall removes the units" test ! -e "$units/worktree-cleanup.service" -a ! -e "$units/worktree-cleanup.timer"
 "$script" uninstall >/dev/null || bad "a second uninstall exits with $?"
 "$script" install --keep-choice >/dev/null || bad "install --keep-choice exits with $?"
-check "provisioning keeps an uninstall" test ! -e "$units/worktree-sweep.timer"
-rm -rf "$XDG_STATE_HOME/worktree-sweep/job-mode"
+check "provisioning keeps an uninstall" test ! -e "$units/worktree-cleanup.timer"
+rm -rf "$XDG_STATE_HOME/worktree-cleanup/job-mode"
 "$script" install --keep-choice >/dev/null
-check "a new machine gets removal" has "$(cat "$units/worktree-sweep.service")" --apply
+check "a new machine gets removal" has "$(cat "$units/worktree-cleanup.service")" --apply
 "$script" uninstall >/dev/null
 
 fake uname 'echo Darwin'

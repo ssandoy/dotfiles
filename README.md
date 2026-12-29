@@ -179,9 +179,9 @@ acli jira auth login
 or put `ATLASSIAN_SITE`, `ATLASSIAN_EMAIL`, and `ATLASSIAN_API_TOKEN` in the
 untracked `~/.config/acli/env.local` and run `acli-jira-login`.
 
-## Worktree sweep
+## Worktree cleanup
 
-`worktree-sweep` removes Git worktrees in `~/git/<repo>/.worktrees/` when their
+`worktree-cleanup` removes Git worktrees in `~/git/<repo>/.worktrees/` when their
 work is finished. Finished means that the PR is merged or closed and has all the
 commits, or that the commits are already in the default branch. Provisioning
 installs it as a daily job (systemd on Linux, launchd on macOS).
@@ -193,18 +193,18 @@ outside ASCII. An idle Herdr workspace is closed together with its worktree.
 
 | Command | Result |
 |---|---|
-| `worktree-sweep` | Shows what is finished, and why the others stay |
-| `worktree-sweep --apply` | Removes the finished worktrees now |
-| `worktree-sweep status` | Shows the last daily run |
-| `worktree-sweep install` | Installs the daily job; add `--report` to only report |
-| `worktree-sweep uninstall` | Stops the daily job |
+| `worktree-cleanup` | Shows what is finished, and why the others stay |
+| `worktree-cleanup --apply` | Removes the finished worktrees now |
+| `worktree-cleanup status` | Shows the last daily run |
+| `worktree-cleanup install` | Installs the daily job; add `--report` to only report |
+| `worktree-cleanup uninstall` | Stops the daily job |
 
 To keep one worktree, run `git worktree lock <path>`. In
-`~/.local/state/worktree-sweep/`, `removed.log` has the commit of each removed
+`~/.local/state/worktree-cleanup/`, `removed.log` has the commit of each removed
 worktree and `archive/` has its ignored files, such as `.env`. The local branch
 is deleted only after a merge.
 
-Test changes with `tests/test-worktree-sweep.sh`.
+Test changes with `tests/test-worktree-cleanup.sh`.
 
 ## Troubleshooting
 
