@@ -179,6 +179,33 @@ acli jira auth login
 or put `ATLASSIAN_SITE`, `ATLASSIAN_EMAIL`, and `ATLASSIAN_API_TOKEN` in the
 untracked `~/.config/acli/env.local` and run `acli-jira-login`.
 
+## Worktree cleanup
+
+`worktree-cleanup` removes Git worktrees in `~/git/<repo>/.worktrees/` when their
+work is finished. Finished means that the PR is merged or closed and has all the
+commits, or that the commits are already in the default branch. Provisioning
+installs it as a daily job (systemd on Linux, launchd on macOS).
+
+A worktree stays if it has uncommitted files, a lock, a working agent, an
+unfinished merge or rebase, another worktree inside it, or activity in the last
+3 days. It also stays if a check cannot run, or if its path has characters
+outside ASCII. An idle Herdr workspace is closed together with its worktree.
+
+| Command | Result |
+|---|---|
+| `worktree-cleanup` | Shows what is finished, and why the others stay |
+| `worktree-cleanup --apply` | Removes the finished worktrees now |
+| `worktree-cleanup status` | Shows the last daily run |
+| `worktree-cleanup install` | Installs the daily job; add `--report` to only report |
+| `worktree-cleanup uninstall` | Stops the daily job |
+
+To keep one worktree, run `git worktree lock <path>`. In
+`~/.local/state/worktree-cleanup/`, `removed.log` has the commit of each removed
+worktree and `archive/` has its ignored files, such as `.env`. The local branch
+is deleted only after a merge.
+
+Test changes with `tests/test-worktree-cleanup.sh`.
+
 ## Troubleshooting
 
 - Ensure you run `stow` from the directory containing `.stowrc`.
