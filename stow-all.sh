@@ -84,6 +84,7 @@ packages=(
   direnv
   acli
   typesafe
+  worktree-sweep
   zed
 )
 
