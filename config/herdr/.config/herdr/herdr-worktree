@@ -11,7 +11,7 @@
 # running in a pane can spin up its own isolated worktree without a human
 # at the keyboard. --handoff-agent starts the same agent kind in the new
 # workspace; Codex retains its native conversation while other agents receive
-# the supplied handoff context.
+# the supplied handoff context, or no prompt when there is none.
 #
 # --prompt-file starts a new agent on a task instead (the issue autopilot and
 # the jira-herdr-worktree skill): it needs a branch, refuses an existing
@@ -113,6 +113,11 @@ if [[ "$handoff_agent" == true && -n "$source_pane_id" ]]; then
         agent_session_id=$(jq -r '.result.agent.agent_session.value // empty' <<<"$source_agent")
     fi
 fi
+# Only Codex can carry its conversation over to the new worktree.
+can_fork=false
+if [[ "$agent_kind" == codex && -n "$agent_session_id" ]]; then
+    can_fork=true
+fi
 if [[ "$handoff_required" == true && -z "$agent_kind" ]]; then
     printf '%s\n' 'herdr-worktree: no agent found in the source pane' >&2
     exit 1
@@ -130,7 +135,9 @@ else
     # key, followed by the selected match (if any). No match means the query
     # is a new branch name. Ctrl-N starts a fresh agent instead of continuing.
     picker_header='enter: open worktree | esc: cancel'
-    if [[ -n "$agent_kind" ]]; then
+    if [[ -n "$agent_kind" && "$can_fork" == false && -z "$handoff_context" ]]; then
+        picker_header='enter: new agent | esc: cancel'
+    elif [[ -n "$agent_kind" ]]; then
         picker_header='enter: continue agent | ctrl-n: new agent | esc: cancel'
     fi
     fzf_status=0
@@ -286,8 +293,11 @@ if [[ "$handoff_agent" == true && -n "$agent_kind" ]]; then
             >/dev/null 2>&1 || true
     }
 
+    # Only prompt an agent that has something to continue from: a context
+    # summary, or the forked Codex conversation. The picker passes no context,
+    # so other agents start there without a prompt.
     continuation=""
-    if [[ "$agent_mode" == continue ]]; then
+    if [[ "$agent_mode" == continue && (-n "$handoff_context" || "$can_fork" == true) ]]; then
         continuation="Continue this task in the new worktree. The handoff is complete; use this directory for all further work."
         if [[ -n "$handoff_context" ]]; then
             continuation+=$'\n\nHandoff context:\n'
@@ -295,7 +305,7 @@ if [[ "$handoff_agent" == true && -n "$agent_kind" ]]; then
         fi
     fi
 
-    if [[ "$agent_mode" == continue && "$agent_kind" == codex && -n "$agent_session_id" ]]; then
+    if [[ "$agent_mode" == continue && "$can_fork" == true ]]; then
         herdr agent start "$agent_name" \
             --kind codex \
             --pane "$agents_pane_id" \
