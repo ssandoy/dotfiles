@@ -179,6 +179,32 @@ acli jira auth login
 or put `ATLASSIAN_SITE`, `ATLASSIAN_EMAIL`, and `ATLASSIAN_API_TOKEN` in the
 untracked `~/.config/acli/env.local` and run `acli-jira-login`.
 
+## Worktree sweep
+
+`worktree-sweep` removes Git worktrees in `~/git/<repo>/.worktrees/` when their
+work is finished. Finished means that the PR is merged or closed and has all the
+commits, or that the commits are already in the default branch. Provisioning
+installs it as a daily job (systemd on Linux, launchd on macOS).
+
+A worktree stays if it has uncommitted files, a lock, a working agent, an
+unfinished merge or rebase, or activity in the last 3 days. It also stays if a
+check cannot run. An idle Herdr workspace is closed together with its worktree.
+
+| Command | Result |
+|---|---|
+| `worktree-sweep` | Shows what is finished, and why the others stay |
+| `worktree-sweep --apply` | Removes the finished worktrees now |
+| `worktree-sweep status` | Shows the last daily run |
+| `worktree-sweep install` | Installs the daily job; add `--report` to only report |
+| `worktree-sweep uninstall` | Stops the daily job |
+
+To keep one worktree, run `git worktree lock <path>`. In
+`~/.local/state/worktree-sweep/`, `removed.log` has the commit of each removed
+worktree and `archive/` has its ignored files, such as `.env`. The local branch
+is deleted only after a merge.
+
+Test changes with `tests/test-worktree-sweep.sh`.
+
 ## Troubleshooting
 
 - Ensure you run `stow` from the directory containing `.stowrc`.

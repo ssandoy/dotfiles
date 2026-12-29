@@ -243,7 +243,9 @@ git -C "$repo" worktree unlock "$repo/.worktrees/locked"
 git -C "$repo" worktree lock "$repo/.worktrees/locked"
 kept_names=$("$script" | awk -F '  +' '$1 == "keep" {print $3}')
 make_merged secrets
-mkdir -p "$wt/apps/a b" "$wt/node_modules/x"
+printf '.nx/\n.kotlin/\n*.tsbuildinfo\n' >>"$(git -C "$repo" rev-parse --absolute-git-dir)/info/exclude"
+mkdir -p "$wt/apps/a b" "$wt/node_modules/x" "$wt/.nx" "$wt/.kotlin"
+touch "$wt/.nx/graph" "$wt/.kotlin/log" "$wt/apps/a b/x.tsbuildinfo"
 echo TOKEN >"$wt/apps/a b/.env"; echo js >"$wt/node_modules/x/index.js"
 make_merged gone-by-hand; rm -rf "$wt"
 "$script" >/dev/null
@@ -272,8 +274,7 @@ check "a folder deleted by hand is pruned" lacks "$(git -C "$repo" worktree list
 
 archive=$(ls "$XDG_STATE_HOME"/worktree-sweep/archive/*secrets*.tar.gz)
 files=$(tar -tzf "$archive")
-check "the archive has .env" has "$files" "apps/a b/.env"
-check "the archive has no node_modules" lacks "$files" node_modules
+check "the archive has .env and no build output" test "$files" = "apps/a b/.env"
 check "the archive is private" test "$(find "$archive" -perm 600)" = "$archive"
 check "the log names the archive" has "$log" "$archive"
 check "no archive without ignored files" test "$(find "$XDG_STATE_HOME/worktree-sweep/archive" -type f | wc -l)" -eq 1
@@ -317,6 +318,61 @@ echo 99999999 >"$XDG_STATE_HOME/worktree-sweep/lock/pid"
 out=$("$script" --apply 2>&1) || true
 expect removed no-log "PR merged"
 check "the lock is released" test ! -e "$XDG_STATE_HOME/worktree-sweep/lock"
+
+# --- Daily job -------------------------------------------------------------
+fake systemctl 'echo "systemctl $*" >>"$FAKE/jobs.log"'
+fake launchctl 'echo "launchctl $*" >>"$FAKE/jobs.log"; [[ "$1" != bootout ]] || exit 3'
+units="$XDG_CONFIG_HOME/systemd/user"
+plist="$HOME/Library/LaunchAgents/local.worktree-sweep.plist"
+job="$HOME/.local/bin/worktree-sweep"
+
+fake uname 'echo Linux'
+if out=$("$script" install 2>&1); then bad "install works without the stowed script"; else ok; fi
+check "install names the missing script" has "$out" "$job"
+mkdir -p "$HOME/.local/bin"; ln -s "$script" "$job"
+
+"$script" install >/dev/null || bad "install exits with $?"
+check "the job removes by default" grep -qE "^ExecStart=.*$job\"? --scheduled --apply$" "$units/worktree-sweep.service"
+check "the job finds mise tools" grep -qF "$HOME/.local/share/mise/shims:" "$units/worktree-sweep.service"
+check "the timer runs daily" grep -qxF 'OnCalendar=*-*-* 12:30' "$units/worktree-sweep.timer"
+check "the timer catches up" grep -qxF 'Persistent=true' "$units/worktree-sweep.timer"
+check "the timer is on" has "$(cat "$FAKE/jobs.log")" "systemctl --user enable --now worktree-sweep.timer"
+"$script" install --report >/dev/null
+check "--report turns removal off" lacks "$(cat "$units/worktree-sweep.service")" --apply
+"$script" install >/dev/null
+check "install turns removal on again" has "$(cat "$units/worktree-sweep.service")" --apply
+fake systemctl 'exit 1'
+if "$script" install >/dev/null 2>&1; then bad "install hides a systemd failure"; else ok; fi
+fake systemctl 'echo "systemctl $*" >>"$FAKE/jobs.log"'
+"$script" uninstall >/dev/null || bad "uninstall exits with $?"
+check "uninstall stops the timer" has "$(cat "$FAKE/jobs.log")" "systemctl --user disable --now worktree-sweep.timer"
+check "uninstall removes the units" test ! -e "$units/worktree-sweep.service" -a ! -e "$units/worktree-sweep.timer"
+"$script" uninstall >/dev/null || bad "a second uninstall exits with $?"
+
+fake uname 'echo Darwin'
+"$script" install >/dev/null || bad "install on macOS exits with $?"
+check "launchd: the job is loaded" has "$(cat "$FAKE/jobs.log")" "launchctl bootstrap gui/$(id -u) $plist"
+check "launchd: valid plist" python3 -c '
+import plistlib, sys
+job = plistlib.load(open(sys.argv[1], "rb"))
+assert job["ProgramArguments"] == [sys.argv[2], "--scheduled", "--apply"], job
+assert job["StartCalendarInterval"] == {"Hour": 12, "Minute": 30}, job
+assert "/opt/homebrew/bin" in job["EnvironmentVariables"]["PATH"], job
+' "$plist" "$job"
+"$script" install --report >/dev/null
+check "launchd: --report turns removal off" lacks "$(cat "$plist")" --apply
+"$script" uninstall >/dev/null || bad "uninstall on macOS exits with $?"
+check "launchd: uninstall removes the plist" test ! -e "$plist"
+"$script" uninstall >/dev/null || bad "a second uninstall on macOS exits with $?"
+rm "$FAKE/bin/uname"
+
+check "status before the first run" has "$("$script" status)" "no scheduled run yet"
+out=$("$script" --scheduled 2>&1) || bad "--scheduled exits with $?"
+check "a scheduled run prints nothing" test -z "$out"
+out=$("$script" status)
+check "status shows the time" has "$out" "$(date +%Y-%m-%d)"
+expect keep no-pr "no PR"
+check "status shows the count" grep -qE '^[0-9]+ to remove, [0-9]+ kept$' <<<"$out"
 
 printf '%d passed, %d failed\n' "$passed" "$failed"
 [[ "$failed" -eq 0 ]]

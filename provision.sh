@@ -356,6 +356,16 @@ run_stow() {
   run_as_target_user "$REPO_ROOT/stow-all.sh"
 }
 
+# A daily job that removes Git worktrees whose work is finished.
+install_worktree_sweep() {
+  local target_home
+
+  target_home="$(get_target_home)" || return 0
+  if ! run_as_target_user "$target_home/.local/bin/worktree-sweep" install; then
+    log "Could not install the daily worktree sweep; run 'worktree-sweep install' as your own user"
+  fi
+}
+
 main() {
   log "Starting provisioning"
   case "$(detect_platform)" in
@@ -377,6 +387,9 @@ main() {
 
   log "Running stow-all.sh to symlink configs"
   run_stow
+
+  log "Installing the daily worktree sweep"
+  install_worktree_sweep
 
   log "Installing tmux plugins"
   install_tmux_plugins

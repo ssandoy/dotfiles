@@ -18,10 +18,16 @@ export GIT_SSH_COMMAND=${GIT_SSH_COMMAND:-ssh -o BatchMode=yes -o ConnectTimeout
 usage() {
     cat <<'USAGE'
 Usage: worktree-sweep [--apply]
+       worktree-sweep install [--report] | uninstall | status
 
 Shows which worktrees are finished, and why the others stay. Removes nothing.
 
-  --apply  Remove the finished worktrees, and close their Herdr workspaces.
+  --apply             Remove the finished worktrees, and close their Herdr
+                      workspaces.
+  install             Run --apply every day at 12:30.
+  install --report    Run only the report every day.
+  uninstall           Stop the daily job.
+  status              Show the output of the last daily run.
 USAGE
 }
 
@@ -170,7 +176,7 @@ fetch_default() {
     [[ -z "$fetched" ]] || return 0
     default=$(g "$1" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null)
     default=${default#origin/}
-    if [[ -n "$default" ]] && g "$1" fetch -q origin "$default" 2>/dev/null; then
+    if [[ -n "$default" ]] && g "$1" fetch -q --no-auto-maintenance origin "$default" 2>/dev/null; then
         fetched=yes
     else
         fetched=failed
@@ -208,7 +214,7 @@ finished_check() {
                     ;;
             esac
             if [[ "$head" != "$oid" ]] && ! g "$repo" cat-file -e "$oid^{commit}" 2>/dev/null; then
-                g "$repo" fetch -q origin "refs/pull/$number/head" 2>/dev/null </dev/null
+                g "$repo" fetch -q --no-auto-maintenance origin "refs/pull/$number/head" 2>/dev/null </dev/null
             fi
             if [[ "$head" == "$oid" ]] || g "$repo" merge-base --is-ancestor "$head" "$oid" 2>/dev/null; then
                 finish=$(tr '[:upper:]' '[:lower:]' <<<"$state")
@@ -239,7 +245,8 @@ archive_ignored() {
     while IFS= read -r -d '' file; do
         case "/$file/" in
             */node_modules/* | */dist/* | */build/* | */target/* | */.next/* | */.turbo/* | */.cache/* | \
-                */.venv/* | */__pycache__/* | */coverage/* | */.gradle/* | */.pytest_cache/* | */.DS_Store/*) ;;
+                */.venv/* | */__pycache__/* | */coverage/* | */.gradle/* | */.pytest_cache/* | \
+                */.nx/* | */.kotlin/* | *.tsbuildinfo/ | */.DS_Store/*) ;;
             *) printf '%s\0' "$file" ;;
         esac
     done <"$work/ignored" >"$work/to-archive" || return 1
@@ -374,10 +381,132 @@ sweep_repo() {
     done 3<"$work/list"
 }
 
+# --- Daily job -------------------------------------------------------------
+
+job=$HOME/.local/bin/worktree-sweep
+job_path=$HOME/.local/share/mise/shims:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin
+units=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
+plist=$HOME/Library/LaunchAgents/local.worktree-sweep.plist
+
+install_systemd() { # <options for the job>
+    mkdir -p "$units" || return 1
+    cat >"$units/worktree-sweep.service" <<UNIT || return 1
+[Unit]
+Description=Remove Git worktrees whose work is finished
+
+[Service]
+Type=oneshot
+Nice=10
+TimeoutStartSec=30min
+Environment="PATH=$job_path"
+ExecStart="$job" $*
+UNIT
+    cat >"$units/worktree-sweep.timer" <<'UNIT' || return 1
+[Unit]
+Description=Run worktree-sweep every day
+
+[Timer]
+OnCalendar=*-*-* 12:30
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+    systemctl --user daemon-reload && systemctl --user enable --now worktree-sweep.timer
+}
+
+install_launchd() { # <options for the job>
+    local option options='' try
+    for option in "$@"; do
+        options="$options<string>$option</string>"
+    done
+    mkdir -p "$(dirname "$plist")" || return 1
+    cat >"$plist" <<PLIST || return 1
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>local.worktree-sweep</string>
+  <key>ProgramArguments</key>
+  <array><string>$job</string>$options</array>
+  <key>EnvironmentVariables</key>
+  <dict><key>PATH</key><string>$job_path</string></dict>
+  <key>StartCalendarInterval</key>
+  <dict><key>Hour</key><integer>12</integer><key>Minute</key><integer>30</integer></dict>
+  <key>ProcessType</key><string>Background</string>
+</dict>
+</plist>
+PLIST
+    launchctl bootout "gui/$(id -u)/local.worktree-sweep" 2>/dev/null
+    # launchd can need a moment to forget the old job.
+    for try in 1 2 3; do
+        launchctl bootstrap "gui/$(id -u)" "$plist" && return 0
+        sleep "$try"
+    done
+    return 1
+}
+
+install_job() {
+    local options=(--scheduled --apply) what='removes finished worktrees'
+    case "${1:-}" in
+        '') ;;
+        --report) options=(--scheduled) what='only reports' ;;
+        *)
+            usage >&2
+            exit 2
+            ;;
+    esac
+    if [[ ! -x "$job" ]]; then
+        printf 'worktree-sweep: %s does not exist; run stow-all.sh first\n' "$job" >&2
+        exit 1
+    fi
+    if [[ "$(uname -s)" == Darwin ]]; then
+        install_launchd "${options[@]}"
+    else
+        install_systemd "${options[@]}"
+    fi || {
+        echo 'worktree-sweep: cannot install the daily job' >&2
+        exit 1
+    }
+    printf 'worktree-sweep runs every day at 12:30 and %s\n' "$what"
+}
+
+uninstall_job() {
+    if [[ "$(uname -s)" == Darwin ]]; then
+        launchctl bootout "gui/$(id -u)/local.worktree-sweep" 2>/dev/null
+        rm -f "$plist"
+    elif [[ -e "$units/worktree-sweep.timer" ]]; then
+        systemctl --user disable --now worktree-sweep.timer
+        rm -f "$units/worktree-sweep.service" "$units/worktree-sweep.timer"
+        systemctl --user daemon-reload
+    fi
+    echo 'the daily job is not installed'
+}
+
+# sudo drops this variable, and systemctl --user needs it.
+export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+
+case "${1:-}" in
+    install)
+        install_job "${2:-}"
+        exit 0
+        ;;
+    uninstall)
+        uninstall_job
+        exit 0
+        ;;
+    status)
+        cat "$state/last-report.txt" 2>/dev/null || echo 'no scheduled run yet'
+        exit 0
+        ;;
+esac
+
 apply=false
+scheduled=false
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --apply) apply=true ;;
+        --scheduled) scheduled=true ;; # used by the daily job
         -h | --help)
             usage
             exit 0
@@ -397,7 +526,7 @@ for tool in git gh jq lsof; do
     fi
 done
 
-if [[ "$apply" == true ]]; then
+if [[ "$apply" == true || "$scheduled" == true ]]; then
     if ! mkdir -p "$state/archive" || ! chmod 700 "$state" "$state/archive"; then
         printf 'worktree-sweep: cannot write to %s\n' "$state" >&2
         exit 1
@@ -406,6 +535,10 @@ if [[ "$apply" == true ]]; then
         echo 'worktree-sweep: already running'
         exit 0
     fi
+fi
+if [[ "$scheduled" == true ]]; then
+    exec >"$work/report" 2>&1
+    printf 'Daily run of %s\n\n' "$(date '+%Y-%m-%d %H:%M')"
 fi
 
 found=0
@@ -421,5 +554,9 @@ if [[ "$apply" == true ]]; then
     printf '%d removed, %d kept\n' "$found" "$kept"
 else
     printf '%d to remove, %d kept\n' "$found" "$kept"
+fi
+if [[ "$scheduled" == true ]]; then
+    # Replace the old report in one step, so status never shows half of one.
+    cp "$work/report" "$state/last-report.new" && mv "$state/last-report.new" "$state/last-report.txt" || problems=1
 fi
 exit "$problems"
