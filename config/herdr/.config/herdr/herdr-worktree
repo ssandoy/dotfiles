@@ -318,7 +318,7 @@ if [[ "$handoff_agent" == true && -n "$agent_kind" ]]; then
         herdr agent start "$agent_name" \
             --kind "$agent_kind" \
             --pane "$agents_pane_id" \
-            "${agent_args[@]}" || {
+            ${agent_args[@]+"${agent_args[@]}"} || {
                 handoff_failed 'could not start'
                 exit 1
             }
